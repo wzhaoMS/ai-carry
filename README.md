@@ -9,6 +9,7 @@
 <p>
   <a href="README.md"><strong>English</strong></a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
+  <a href="docs/BROADCAST-GUIDE.md">Broadcast &amp; Live Stream Guide</a> ·
   <a href="docs/MCP-GUIDE.md">MCP &amp; Agent Guide</a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a>
 </p>
@@ -67,7 +68,8 @@ Pure LLM loops are too slow for real-time combat (seconds per token), while pure
 - **Zero-Stall Dual-Loop Architecture:** Your LLM or external MCP agent thinks at strategic cadence (~12s or on demand), while the deterministic 5–10 Hz fast loop handles production, flak screening, turret focus-fire, wounded-unit retreats (`<28% HP`), and auto-director camera tracking without ever stalling.
 - **Strictly Fog-Safe AI Telemetry:** All enemy state exposed to the brain and MCP tools is filtered through `getVisibleUnits` (`fog_safe: true`) — even when spectator no-fog rendering is turned on for viewers.
 - **Cross-Match Memory:** Completed matches atomically persist outcome, K/D, duration, and closing tactic to `data/lessons.json` (last 12 retained; last 3 injected into future strategic briefs).
-- **Bilingual Broadcast HUD + OBS Overlay:** Switch seamlessly between English (`?lang=en`) and Simplified Chinese (`?lang=zh`), or drop `/?overlay=1` straight into OBS Studio as a transparent Browser Source.
+- **Esports Broadcast Live Studio (`?broadcast=1`) & Live Danmaku:** One-click TV-grade live-stream layout featuring a real-time **Win-Probability Tug-of-War Bar**, floating **Live AI Brain Cabin** (showing DeepSeek's live tactical callout, chain-of-thought reasoning, priority target, sparkline trend & decision trail), event-driven **Highlight Kill-Feed** banners, Web Speech **AI Voice Caster** (`V`), built-in **Bilibili / Twitch / Webhook Danmaku** (`POST /api/chat/ingest`), and a 1-click OBS Scene generator (`scripts/generate-obs-scene.ps1`). See [Broadcast Guide](docs/BROADCAST-GUIDE.md).
+- **Bilingual Broadcast HUD + OBS Overlay:** Switch seamlessly between English (`?lang=en`) and Simplified Chinese (`?lang=zh`), or drop `/?broadcast=1` / `/?overlay=1` straight into OBS Studio as a 1920×1080 Browser Source.
 
 ---
 
@@ -101,9 +103,17 @@ On Windows PowerShell, you can also run the convenience launcher:
 ```
 
 Open the War Room in your browser:
+- **Esports Broadcast Live Studio (1-source OBS / Livestream):** `http://127.0.0.1:8790/?broadcast=1&lang=en`
 - **English War Room:** `http://127.0.0.1:8790/?lang=en`
 - **Chinese War Room:** `http://127.0.0.1:8790/?lang=zh`
-- **OBS Transparent Overlay:** `http://127.0.0.1:8790/?overlay=1&lang=en`
+- **OBS Transparent Overlay:** `http://127.0.0.1:8790/?overlay=1&lang=en` (add `&panels=1` to also display the Win-Prob bar, Danmaku rail & AI Brain Cabin)
+
+<div align="center">
+  <img src="docs/media/broadcast-studio-zh.gif" alt="AI Carry Esports Broadcast Live Studio (?broadcast=1) — real-time DeepSeek AI Brain Cabin, Win-Probability Tug-of-War Bar, Highlight Kill-Feed, live audience danmaku voting, Virtual AI Cursor, and both-sides dashed intention arrows" width="100%" />
+  <sub><em><strong>Esports Broadcast Live Studio (<code>/?broadcast=1</code>):</strong> 1-click TV-grade broadcast frame with real-time Win-Probability Tug-of-War bar, floating DeepSeek Live AI Brain Cabin (live callout + transparent reasoning + sparkline), scrolling Bilibili/Twitch/Webhook danmaku with 1–4 vote integration, and 45s vote round timer.</em></sub>
+</div>
+
+<br />
 
 <div align="center">
   <img src="docs/media/sandbox-1v4-en.gif" alt="AI Carry English War Room HUD live demo — built-in 1v4 Red Alert 2 tactical sandbox with real-time DeepSeek strategic commentary, laser/missile/Tesla firefights, radar minimap, and 1–4 tactical votes" width="100%" />

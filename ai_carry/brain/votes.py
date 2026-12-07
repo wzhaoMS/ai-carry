@@ -11,6 +11,7 @@ class TacticalVoteManager:
 
     def __init__(self, window_s: float = 45.0) -> None:
         self.window_s = window_s
+        self.vote_round: int = 1
         self._counts: Dict[TacticId, int] = {t: 0 for t in VOTE_KEY_TO_TACTIC.values()}
         self._last_vote_ts: Dict[TacticId, float] = {}
         self._window_start = time.monotonic()
@@ -44,12 +45,27 @@ class TacticalVoteManager:
                 best_ts = ts
         return best_tactic
 
-    def maybe_roll_window(self) -> bool:
+    def remaining_s(self) -> float:
+        elapsed = max(0.0, time.monotonic() - self._window_start)
+        return max(0.0, round(self.window_s - elapsed, 1))
+
+    def last_vote_mono(self) -> float:
+        return max(self._last_vote_ts.values(), default=0.0)
+
+    def roll_window_with_winner(self) -> Tuple[bool, Optional[TacticId], int, float]:
         now = time.monotonic()
         if now - self._window_start >= self.window_s:
+            winner = self.leading_tactic()
+            total = self.total_votes()
+            last_ts = self.last_vote_mono()
+            self.vote_round += 1
             self.reset()
-            return True
-        return False
+            return True, winner, total, last_ts
+        return False, None, 0, 0.0
+
+    def maybe_roll_window(self) -> bool:
+        rolled, _, _, _ = self.roll_window_with_winner()
+        return rolled
 
     def reset(self) -> None:
         self._counts = {t: 0 for t in VOTE_KEY_TO_TACTIC.values()}

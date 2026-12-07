@@ -8,9 +8,17 @@
   const urlParams = new URLSearchParams(window.location.search);
   const OVERLAY_MODE =
     urlParams.get("overlay") === "1" || urlParams.get("overlay") === "true";
+  const OVERLAY_PANELS =
+    OVERLAY_MODE && (urlParams.get("panels") === "1" || urlParams.get("panels") === "true");
+  const BROADCAST_CLEAN_URL =
+    !OVERLAY_MODE &&
+    (urlParams.get("broadcast") === "1" || urlParams.get("broadcast") === "true");
 
   if (OVERLAY_MODE) {
     document.documentElement.classList.add("overlay-mode");
+    if (OVERLAY_PANELS) document.documentElement.classList.add("overlay-panels");
+  } else if (BROADCAST_CLEAN_URL) {
+    document.documentElement.classList.add("broadcast-mode", "broadcast-clean");
   }
 
   function detectInitialLang() {
@@ -61,9 +69,11 @@
   ]);
   const RA2_PREFS_STORAGE_KEY = "ai_carry_ra2_prefs";
   const CINEMA_MODE_STORAGE_KEY = "ai_carry_cinema_mode";
+  const BROADCAST_MODE_STORAGE_KEY = "ai_carry_broadcast_mode";
+  const TTS_STORAGE_KEY = "ai_carry_tts_enabled";
 
   function loadCinemaMode() {
-    if (OVERLAY_MODE) return false;
+    if (OVERLAY_MODE || BROADCAST_CLEAN_URL) return false;
     try {
       return window.localStorage.getItem(CINEMA_MODE_STORAGE_KEY) === "1";
     } catch (_) {
@@ -71,13 +81,55 @@
     }
   }
 
+  function loadBroadcastMode() {
+    if (OVERLAY_MODE) return false;
+    if (BROADCAST_CLEAN_URL) return true;
+    try {
+      return window.localStorage.getItem(BROADCAST_MODE_STORAGE_KEY) === "1";
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function loadTtsEnabled() {
+    if (OVERLAY_MODE) return false;
+    try {
+      return window.localStorage.getItem(TTS_STORAGE_KEY) === "1";
+    } catch (_) {
+      return false;
+    }
+  }
+
   let cinemaMode = loadCinemaMode();
+  let broadcastMode = loadBroadcastMode();
+  let ttsEnabled = loadTtsEnabled();
+  let broadcastModalOpen = false;
+  let lastHighlightId = 0;
+  let highlightHideTimer = null;
+  let lastSpokenKey = "";
+  let lastSpokenAtMs = 0;
 
   function saveCinemaMode() {
     try {
       window.localStorage.setItem(CINEMA_MODE_STORAGE_KEY, cinemaMode ? "1" : "0");
     } catch (_) {
       // Ignore storage access errors in restricted OBS/iframe contexts
+    }
+  }
+
+  function saveBroadcastMode() {
+    try {
+      window.localStorage.setItem(BROADCAST_MODE_STORAGE_KEY, broadcastMode ? "1" : "0");
+    } catch (_) {
+      // Ignore storage access errors
+    }
+  }
+
+  function saveTtsEnabled() {
+    try {
+      window.localStorage.setItem(TTS_STORAGE_KEY, ttsEnabled ? "1" : "0");
+    } catch (_) {
+      // Ignore storage access errors
     }
   }
 
@@ -117,6 +169,29 @@
       brandSub: "红警 2 战情室与大模型指挥台",
       modeSim: "1v4 沙盘",
       modeRa2: "RA2 网页 :4000",
+      broadcastMode: "直播模式",
+      broadcastModeTitle: "演播室直播模式 — 胜率条 + AI 决策舱 + 实时弹幕 (快捷键 B)",
+      ttsVoice: "语音解说",
+      ttsVoiceTitle: "实时中文/英文 AI 语音播报 (快捷键 V)",
+      streamSetup: "弹幕/OBS",
+      liveBadge: "LIVE",
+      danmakuTitle: "实时弹幕 · 扣 1-4 改战术",
+      bcModalTitle: "📡 直播演播室 · 弹幕与 OBS 配置",
+      bcConnectTitle: "直连直播间弹幕（观众扣 1-4 自动改战术，!ai 下指挥）",
+      bcConnectBtn: "连接",
+      bcDisconnectBtn: "断开",
+      bcDemoTitle: "直播效果预览（自动模拟观众弹幕 + 投票联动）",
+      bcDemoOff: "开启模拟弹幕",
+      bcDemoOn: "模拟弹幕运行中",
+      bcSendTest: "发弹幕",
+      bcObsTitle: "OBS Studio 浏览器源地址（1920×1080 · 60fps 一键复制）",
+      copyBtn: "复制",
+      threatLabels: { low: "稳态推进", medium: "激烈交火", high: "高压警戒", critical: "危急警报" },
+      toastBroadcastOn: "已进入演播室直播模式 (按 B 退出)",
+      toastBroadcastOff: "已退出直播模式",
+      toastTtsOn: "AI 实时语音解说已开启",
+      toastTtsOff: "AI 语音解说已静音",
+      toastCopied: "已复制到剪贴板",
       cinemaMode: "影院模式",
       cinemaModeTitle: "影院模式 — 折叠右侧栏全屏观战 (快捷键 C)",
       obsOverlay: "OBS 透明层",
@@ -217,6 +292,29 @@
       brandSub: "Red Alert 2 War Room & LLM Commander",
       modeSim: "1v4 Sandbox",
       modeRa2: "RA2 Web :4000",
+      broadcastMode: "Live Studio",
+      broadcastModeTitle: "Esports Broadcast Mode — Win-Prob Bar + AI Brain Cabin + Danmaku (Hotkey B)",
+      ttsVoice: "AI Voice",
+      ttsVoiceTitle: "Live Web Speech AI Caster Voice (Hotkey V)",
+      streamSetup: "Chat / OBS",
+      liveBadge: "LIVE",
+      danmakuTitle: "Live Chat · Type 1-4 to Vote",
+      bcModalTitle: "📡 Live Broadcast Studio · Chat & OBS Setup",
+      bcConnectTitle: "Connect Live Chat (Viewers type 1-4 to steer AI, !ai <order> to command)",
+      bcConnectBtn: "Connect",
+      bcDisconnectBtn: "Disconnect",
+      bcDemoTitle: "Broadcast Preview (Simulated live viewer chat & tactical votes)",
+      bcDemoOff: "Enable Demo Chat",
+      bcDemoOn: "Demo Chat Active",
+      bcSendTest: "Send Chat",
+      bcObsTitle: "OBS Studio Browser Source URLs (1920×1080 · 60fps)",
+      copyBtn: "Copy",
+      threatLabels: { low: "Steady", medium: "Skirmish", high: "High Alert", critical: "CRITICAL" },
+      toastBroadcastOn: "Live Broadcast Studio enabled (Press B to exit)",
+      toastBroadcastOff: "Live Broadcast Studio exited",
+      toastTtsOn: "AI Voice Caster enabled",
+      toastTtsOff: "AI Voice Caster muted",
+      toastCopied: "Copied to clipboard",
       cinemaMode: "Cinema",
       cinemaModeTitle: "Cinema Mode — Full-width battlefield view (Hotkey C)",
       obsOverlay: "OBS Overlay",
@@ -446,6 +544,9 @@
     wsPillText: document.getElementById("ws-pill-text"),
     btnTopModeSim: document.getElementById("btn-top-mode-sim"),
     btnTopModeRa2: document.getElementById("btn-top-mode-ra2"),
+    btnBroadcastMode: document.getElementById("btn-broadcast-mode"),
+    btnTtsToggle: document.getElementById("btn-tts-toggle"),
+    btnBroadcastDrawer: document.getElementById("btn-broadcast-drawer"),
     btnCinemaMode: document.getElementById("btn-cinema-mode"),
     btnObsLink: document.getElementById("btn-obs-link"),
     btnLangToggle: document.getElementById("btn-lang-toggle"),
@@ -493,6 +594,34 @@
     hudDirectiveRow: document.getElementById("hud-directive-row"),
     hudDirectiveText: document.getElementById("hud-directive-text"),
     voteGrid: document.getElementById("vote-grid"),
+    hudVoteRound: document.getElementById("hud-vote-round"),
+    hudVoteTimerFill: document.getElementById("hud-vote-timer-fill"),
+
+    broadcastTopBar: document.getElementById("broadcast-top-bar"),
+    winprobOwnLabel: document.getElementById("winprob-own-label"),
+    winprobThreatPill: document.getElementById("winprob-threat-pill"),
+    winprobEnemyLabel: document.getElementById("winprob-enemy-label"),
+    winprobOwnFill: document.getElementById("winprob-own-fill"),
+    sessionRecordText: document.getElementById("session-record-text"),
+
+    highlightBanner: document.getElementById("highlight-banner"),
+    highlightTitle: document.getElementById("highlight-title"),
+    highlightDetail: document.getElementById("highlight-detail"),
+
+    danmakuRail: document.getElementById("danmaku-rail"),
+    danmakuSourceBadge: document.getElementById("danmaku-source-badge"),
+    danmakuList: document.getElementById("danmaku-list"),
+
+    aiBrainCabin: document.getElementById("ai-brain-cabin"),
+    brainPulseDot: document.getElementById("brain-pulse-dot"),
+    brainModelLabel: document.getElementById("brain-model-label"),
+    brainWinprobChip: document.getElementById("brain-winprob-chip"),
+    brainLatencyChip: document.getElementById("brain-latency-chip"),
+    brainCallout: document.getElementById("brain-callout"),
+    brainReasoning: document.getElementById("brain-reasoning"),
+    brainTargetPill: document.getElementById("brain-target-pill"),
+    brainSparkline: document.getElementById("brain-sparkline"),
+    brainHistoryStrip: document.getElementById("brain-history-strip"),
 
     cinemaSubtitle: document.getElementById("cinema-subtitle"),
     cinemaSubBadge: document.getElementById("cinema-sub-badge"),
@@ -522,15 +651,35 @@
     btnLessonsClose: document.getElementById("btn-lessons-close"),
     lessonsList: document.getElementById("lessons-list"),
 
+    decWinprob: document.getElementById("dec-winprob"),
     decSource: document.getElementById("dec-source"),
     decTime: document.getElementById("dec-time"),
     decCommentary: document.getElementById("dec-commentary"),
     decTactic: document.getElementById("dec-tactic"),
     decProd: document.getElementById("dec-prod"),
+    decTarget: document.getElementById("dec-target"),
+    sidebarSparkline: document.getElementById("sidebar-sparkline"),
     decIntentBadge: document.getElementById("dec-intent-badge"),
     decIntentText: document.getElementById("dec-intent-text"),
     decIntentTime: document.getElementById("dec-intent-time"),
     decReasoning: document.getElementById("dec-reasoning"),
+
+    broadcastModal: document.getElementById("broadcast-modal"),
+    bcModalClose: document.getElementById("bc-modal-close"),
+    bcConnectForm: document.getElementById("bc-connect-form"),
+    bcPlatform: document.getElementById("bc-platform"),
+    bcRoomInput: document.getElementById("bc-room-input"),
+    bcConnectBtn: document.getElementById("bc-connect-btn"),
+    bcDisconnectBtn: document.getElementById("bc-disconnect-btn"),
+    bcConnStatus: document.getElementById("bc-conn-status"),
+    bcDemoToggle: document.getElementById("bc-demo-toggle"),
+    bcDemoLabel: document.getElementById("bc-demo-label"),
+    bcTestChatForm: document.getElementById("bc-test-chat-form"),
+    bcTestUser: document.getElementById("bc-test-user"),
+    bcTestText: document.getElementById("bc-test-text"),
+    bcUrlBroadcast: document.getElementById("bc-url-broadcast"),
+    bcUrlOverlay: document.getElementById("bc-url-overlay"),
+    bcUrlWebhook: document.getElementById("bc-url-webhook"),
 
     cmdForm: document.getElementById("cmd-form"),
     cmdInput: document.getElementById("cmd-input"),
@@ -610,6 +759,22 @@
     if (el.btnCinemaMode) {
       el.btnCinemaMode.title = t.cinemaModeTitle;
     }
+    if (el.btnBroadcastMode) {
+      el.btnBroadcastMode.title = t.broadcastModeTitle;
+    }
+    if (el.btnTtsToggle) {
+      el.btnTtsToggle.title = t.ttsVoiceTitle;
+    }
+    const origin = window.location.origin || "http://127.0.0.1:8790";
+    if (el.bcUrlBroadcast) {
+      el.bcUrlBroadcast.textContent = `${origin}/?broadcast=1&lang=${currentLang}`;
+    }
+    if (el.bcUrlOverlay) {
+      el.bcUrlOverlay.textContent = `${origin}/?overlay=1&lang=${currentLang}`;
+    }
+    if (el.bcUrlWebhook) {
+      el.bcUrlWebhook.textContent = `POST ${origin}/api/chat/ingest`;
+    }
     if (el.ra2SpeedGroup) {
       el.ra2SpeedGroup.title = t.ra2SpeedTitle;
     }
@@ -668,6 +833,15 @@
       return;
     }
     cinemaMode = Boolean(enabled);
+    if (cinemaMode && broadcastMode) {
+      broadcastMode = false;
+      document.documentElement.classList.remove("broadcast-mode", "broadcast-clean");
+      saveBroadcastMode();
+      if (el.btnBroadcastMode) {
+        el.btnBroadcastMode.classList.remove("active");
+        el.btnBroadcastMode.setAttribute("aria-pressed", "false");
+      }
+    }
     document.documentElement.classList.toggle("cinema-mode", cinemaMode);
     saveCinemaMode();
     if (el.btnCinemaMode) {
@@ -683,6 +857,89 @@
 
   function toggleCinemaMode() {
     applyCinemaMode(!cinemaMode, true);
+  }
+
+  function applyBroadcastMode(enabled, announce) {
+    if (OVERLAY_MODE) {
+      broadcastMode = false;
+      document.documentElement.classList.remove("broadcast-mode", "broadcast-clean");
+      return;
+    }
+    broadcastMode = Boolean(enabled);
+    if (broadcastMode && cinemaMode) {
+      cinemaMode = false;
+      document.documentElement.classList.remove("cinema-mode");
+      saveCinemaMode();
+      if (el.btnCinemaMode) {
+        el.btnCinemaMode.classList.remove("active");
+        el.btnCinemaMode.setAttribute("aria-pressed", "false");
+      }
+    }
+    document.documentElement.classList.toggle("broadcast-mode", broadcastMode);
+    if (!broadcastMode) {
+      document.documentElement.classList.remove("broadcast-clean");
+    }
+    saveBroadcastMode();
+    if (el.btnBroadcastMode) {
+      el.btnBroadcastMode.classList.toggle("active", broadcastMode);
+      el.btnBroadcastMode.setAttribute("aria-pressed", String(broadcastMode));
+    }
+    window.requestAnimationFrame(resizeCanvases);
+    if (announce) {
+      const t = dict();
+      showToast(broadcastMode ? t.toastBroadcastOn : t.toastBroadcastOff, false);
+    }
+  }
+
+  function toggleBroadcastMode() {
+    applyBroadcastMode(!broadcastMode, true);
+  }
+
+  function applyTtsState(enabled, announce) {
+    ttsEnabled = Boolean(enabled);
+    saveTtsEnabled();
+    if (el.btnTtsToggle) {
+      el.btnTtsToggle.classList.toggle("active", ttsEnabled);
+      el.btnTtsToggle.setAttribute("aria-pressed", String(ttsEnabled));
+    }
+    if (!ttsEnabled && window.speechSynthesis) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (_) {}
+    }
+    if (announce) {
+      const t = dict();
+      showToast(ttsEnabled ? t.toastTtsOn : t.toastTtsOff, false);
+      if (ttsEnabled) {
+        speakBroadcastLine(
+          currentLang === "en" ? "AI Carry live caster online." : "AI 代打实时解说已上线。",
+          true
+        );
+      }
+    }
+  }
+
+  function speakBroadcastLine(text, force) {
+    if (!ttsEnabled || OVERLAY_MODE || !window.speechSynthesis) return;
+    const clean = String(text || "").replace(/[🔥⚔️🛡️🚨🏆💥🧠📣🎯🖱️]/g, "").trim();
+    if (!clean) return;
+    const now = Date.now();
+    if (!force && (clean === lastSpokenKey || now - lastSpokenAtMs < 4800)) return;
+    lastSpokenKey = clean;
+    lastSpokenAtMs = now;
+    try {
+      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+        window.speechSynthesis.cancel();
+      }
+      const utter = new SpeechSynthesisUtterance(clean);
+      utter.lang = currentLang === "en" ? "en-US" : "zh-CN";
+      utter.rate = currentLang === "en" ? 1.08 : 1.12;
+      utter.pitch = 1.0;
+      utter.volume = 0.92;
+      window.speechSynthesis.speak(utter);
+    } catch (_) {
+      // Ignore restricted autoplay speech errors
+    }
   }
 
   function syncRa2Links(autoRematchOverride) {
@@ -1083,8 +1340,9 @@
       el.hudDirectiveText.textContent = directive;
     }
 
-    // 2x2 Tactical Voting Grid
+    // 2x2 Tactical Voting Grid + Vote Round Countdown
     renderVotes(Array.isArray(state.votes) ? state.votes : []);
+    renderBroadcastStage(state);
 
     // 3. Bottom Broadcast Ticker Bar
     if (el.tickerRules) {
@@ -1171,6 +1429,333 @@
 
     // 4. Right Commander Sidebar
     renderCommanderSidebar(state, snap, rules);
+  }
+
+  let lastDanmakuSignature = "";
+  let lastSpokenDecisionTs = 0;
+
+  function drawWinProbSparkline(canvasEl, points) {
+    if (!canvasEl) return;
+    const ctx = canvasEl.getContext("2d");
+    if (!ctx) return;
+    const w = canvasEl.width;
+    const h = canvasEl.height;
+    ctx.clearRect(0, 0, w, h);
+
+    // Midline (50%)
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.28)";
+    ctx.setLineDash([3, 3]);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.5);
+    ctx.lineTo(w, h * 0.5);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const pts = Array.isArray(points) ? points : [];
+    if (pts.length < 2) return;
+
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, "rgba(239, 68, 68, 0.35)");
+    grad.addColorStop(1, "rgba(56, 189, 248, 0.05)");
+
+    ctx.beginPath();
+    pts.forEach((pt, idx) => {
+      const x = (idx / (pts.length - 1)) * (w - 4) + 2;
+      const prob = Math.max(0, Math.min(100, Number(pt.win_prob ?? 50)));
+      const y = h - 3 - (prob / 100) * (h - 6);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = "#f87171";
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    // Soft area fill
+    ctx.lineTo(w - 2, h);
+    ctx.lineTo(2, h);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    // Latest point dot
+    const last = pts[pts.length - 1];
+    const ly = h - 3 - (Math.max(0, Math.min(100, Number(last.win_prob ?? 50))) / 100) * (h - 6);
+    ctx.fillStyle = "#fde047";
+    ctx.beginPath();
+    ctx.arc(w - 3, ly, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function renderBroadcastStage(state) {
+    const t = dict();
+    const dec = state.decision || {};
+    const bc = state.broadcast || {};
+    const stats = state.session_stats || {};
+    const timeline = Array.isArray(state.power_timeline) ? state.power_timeline : [];
+    const highlights = Array.isArray(state.highlights) ? state.highlights : [];
+    const danmaku = Array.isArray(state.danmaku) ? state.danmaku : [];
+    const history = Array.isArray(state.decision_history) ? state.decision_history : [];
+
+    // 1. Vote Round Countdown Bar inside War Room HUD
+    const winS = Math.max(1, Number(bc.vote_window_s || 45));
+    const remS = Math.max(0, Math.min(winS, Number(bc.vote_remaining_s ?? winS)));
+    const vRound = Number(bc.vote_round || 1);
+    if (el.hudVoteRound) {
+      el.hudVoteRound.textContent =
+        currentLang === "en" ? `R${vRound} · ${Math.ceil(remS)}s` : `第${vRound}轮 · ${Math.ceil(remS)}s`;
+    }
+    if (el.hudVoteTimerFill) {
+      el.hudVoteTimerFill.style.width = `${Math.round((remS / winS) * 100)}%`;
+    }
+
+    // 2. Top-Center Win-Probability Tug-of-War & Scoreboard Bar
+    const latestProb =
+      timeline.length > 0
+        ? Number(timeline[timeline.length - 1].win_prob ?? dec.win_prob ?? 50)
+        : Number(dec.win_prob ?? 50);
+    const ownPct = Math.max(0, Math.min(100, Math.round(latestProb)));
+    const enemyPct = 100 - ownPct;
+    if (el.winprobOwnLabel) {
+      el.winprobOwnLabel.textContent =
+        currentLang === "en" ? `Soviet Red ${ownPct}%` : `我方苏俄 ${ownPct}%`;
+    }
+    if (el.winprobEnemyLabel) {
+      el.winprobEnemyLabel.textContent =
+        currentLang === "en" ? `Hostiles ${enemyPct}%` : `敌军 ${enemyPct}%`;
+    }
+    if (el.winprobOwnFill) {
+      el.winprobOwnFill.style.width = `${ownPct}%`;
+    }
+    const rawThreat = String(dec.threat_level || "low").toLowerCase();
+    const threat =
+      rawThreat === "medium" || rawThreat === "high" || rawThreat === "critical" ? rawThreat : "low";
+    if (el.winprobThreatPill) {
+      el.winprobThreatPill.className = `winprob-threat threat-${threat}`;
+      el.winprobThreatPill.textContent = (t.threatLabels && t.threatLabels[threat]) || threat.toUpperCase();
+    }
+    if (el.sessionRecordText) {
+      const wins = Number(stats.wins || 0);
+      const losses = Number(stats.losses || 0);
+      const streak = Number(stats.win_streak || 0);
+      if (currentLang === "en") {
+        el.sessionRecordText.textContent =
+          streak >= 2 ? `${wins}W-${losses}L · ${streak} Streak` : `Record ${wins}W-${losses}L`;
+      } else {
+        el.sessionRecordText.textContent =
+          streak >= 2 ? `战绩 ${wins}胜${losses}负 · ${streak}连胜` : `战绩 ${wins}胜 ${losses}负`;
+      }
+    }
+
+    // 3. Highlight Kill-Feed Banner + Optional AI Voice Callout
+    if (highlights.length > 0 && el.highlightBanner) {
+      const newest = highlights[highlights.length - 1];
+      const newestId = Number((newest && newest.id) || 0);
+      if (newestId > 0 && newestId < lastHighlightId) {
+        lastHighlightId = 0;
+      }
+      if (newest && newestId > lastHighlightId) {
+        const hadBaseline = lastHighlightId > 0;
+        lastHighlightId = newestId;
+        const ageSec = Date.now() / 1000 - Number(newest.ts || 0);
+        if (ageSec < 12) {
+          const title = pickBi(newest, "title_zh", "title_en", "");
+          const detail = pickBi(newest, "detail_zh", "detail_en", "");
+          el.highlightBanner.style.setProperty("--hl-accent", sanitizeHexColor(newest.accent, "#ef4444"));
+          if (el.highlightTitle) el.highlightTitle.textContent = title;
+          if (el.highlightDetail) el.highlightDetail.textContent = detail;
+          el.highlightBanner.classList.remove("hidden");
+          if (highlightHideTimer) window.clearTimeout(highlightHideTimer);
+          highlightHideTimer = window.setTimeout(() => {
+            if (el.highlightBanner) el.highlightBanner.classList.add("hidden");
+            highlightHideTimer = null;
+          }, 4800);
+          if (hadBaseline && ttsEnabled && (newest.kind === "ko" || newest.kind === "victory" || newest.kind === "vote_win")) {
+            speakBroadcastLine(title, true);
+          }
+        }
+      }
+    }
+
+    // 4. Bottom-Right Live AI Brain Cabin
+    const thinking = Boolean(state.llm_thinking || thinkingRequestInFlight);
+    const commentary = pickBi(dec, "commentary_zh", "commentary_en", t.cinemaStandby);
+    const reasoning =
+      currentLang === "en"
+        ? String(dec.reasoning_en || dec.reasoning || "").trim()
+        : String(dec.reasoning_zh || dec.reasoning || "").trim();
+    const targetText = pickBi(dec, "priority_target_zh", "priority_target_en", "");
+
+    if (el.brainPulseDot) {
+      el.brainPulseDot.classList.toggle("is-thinking", thinking);
+    }
+    if (el.brainModelLabel) {
+      const shortModel = String(state.llm_model || "DEEPSEEK").split("/").pop().toUpperCase().replace("-FLASH", "");
+      el.brainModelLabel.textContent =
+        currentLang === "en" ? `${shortModel} · BRAIN` : `${shortModel} · 实时决策舱`;
+    }
+    if (el.brainWinprobChip) {
+      el.brainWinprobChip.textContent = currentLang === "en" ? `WIN ${ownPct}%` : `胜率 ${ownPct}%`;
+    }
+    if (el.brainLatencyChip) {
+      el.brainLatencyChip.textContent = `${Number(dec.latency_ms || 0)}ms`;
+    }
+    if (el.brainCallout) {
+      el.brainCallout.textContent = commentary;
+    }
+    if (el.brainReasoning) {
+      el.brainReasoning.textContent = reasoning ? `💡 ${reasoning}` : "";
+    }
+    if (el.brainTargetPill) {
+      el.brainTargetPill.textContent = targetText
+        ? `🎯 ${targetText}`
+        : currentLang === "en"
+          ? "🎯 Scanning frontline..."
+          : "🎯 锁定前线态势中";
+    }
+    drawWinProbSparkline(el.brainSparkline, timeline);
+    drawWinProbSparkline(el.sidebarSparkline, timeline);
+
+    if (el.brainHistoryStrip) {
+      const tacticNamesZh = {
+        focus_turrets: "优先拆塔",
+        raid_economy: "断敌经济",
+        all_out_attack: "全军总攻",
+        frontline_focus: "前线集火",
+        defend_base: "稳守基地",
+        boom_economy: "暴矿发育",
+      };
+      const tacticNamesEn = {
+        focus_turrets: "Turrets",
+        raid_economy: "Raid Econ",
+        all_out_attack: "All-Out",
+        frontline_focus: "Frontline",
+        defend_base: "Defend",
+        boom_economy: "Boom",
+      };
+      el.brainHistoryStrip.textContent = "";
+      const recentHist = history.slice(-3).reverse();
+      recentHist.forEach((h) => {
+        const chip = document.createElement("span");
+        chip.className = "brain-hist-chip";
+        const hhmm = formatClock(h.timestamp).slice(3);
+        const rawTac = String(h.tactic || "");
+        const tac =
+          currentLang === "en"
+            ? tacticNamesEn[rawTac] || rawTac.replace(/_/g, " ")
+            : tacticNamesZh[rawTac] || rawTac;
+        const hp = Number(h.win_prob ?? 50);
+        chip.textContent = `${hhmm} ${tac} ${hp}%`;
+        el.brainHistoryStrip.appendChild(chip);
+      });
+    }
+
+    // Trigger AI Voice Caster when a fresh DeepSeek callout arrives
+    const decTs = Number(dec.timestamp || 0);
+    if (decTs > lastSpokenDecisionTs && dec.source === "deepseek") {
+      const hadPrevTs = lastSpokenDecisionTs > 0;
+      lastSpokenDecisionTs = decTs;
+      if (hadPrevTs && ttsEnabled) {
+        speakBroadcastLine(commentary, false);
+      }
+    }
+
+    // 5. Right-Edge Live Danmaku Rail
+    if (el.danmakuSourceBadge) {
+      if (bc.connected && bc.connected_platform) {
+        el.danmakuSourceBadge.textContent = `${String(bc.connected_platform).toUpperCase()} LIVE`;
+      } else if (bc.demo_chat_enabled) {
+        el.danmakuSourceBadge.textContent = currentLang === "en" ? "DEMO LIVE" : "弹幕预览";
+      } else {
+        el.danmakuSourceBadge.textContent = `${Number(bc.total_danmaku || 0)} MSG`;
+      }
+    }
+    renderDanmakuList(danmaku);
+
+    // 6. Broadcast Config Modal live status sync
+    if (el.bcConnStatus) {
+      if (bc.connected && bc.connected_platform) {
+        el.bcConnStatus.className = "bc-conn-status is-connected";
+        el.bcConnStatus.textContent =
+          currentLang === "en"
+            ? `Connected: ${bc.connected_platform} #${bc.room_id} (${bc.total_danmaku || 0} messages)`
+            : `已直连：${bc.connected_platform} 房间 #${bc.room_id}（已收 ${bc.total_danmaku || 0} 条弹幕）`;
+      } else if (bc.last_error) {
+        el.bcConnStatus.className = "bc-conn-status";
+        el.bcConnStatus.textContent = `${bc.last_error}`;
+      } else {
+        el.bcConnStatus.className = "bc-conn-status";
+        el.bcConnStatus.textContent =
+          currentLang === "en"
+            ? "Not connected to Bilibili/Twitch yet (or send chat via POST /api/chat/ingest)."
+            : "未连接外部直播间（可直接用 Webhook POST /api/chat/ingest 接入抖音/小红书/YouTube）";
+      }
+    }
+    if (el.bcDisconnectBtn) {
+      el.bcDisconnectBtn.classList.toggle("hidden", !bc.connected_platform);
+    }
+    if (el.bcDemoToggle && el.bcDemoLabel) {
+      const demoOn = Boolean(bc.demo_chat_enabled);
+      el.bcDemoToggle.classList.toggle("active", demoOn);
+      el.bcDemoToggle.setAttribute("aria-pressed", String(demoOn));
+      el.bcDemoLabel.textContent = demoOn ? t.bcDemoOn : t.bcDemoOff;
+    }
+  }
+
+  function renderDanmakuList(items) {
+    if (!el.danmakuList) return;
+    const recent = items.slice(-7);
+    const last = recent.length ? recent[recent.length - 1] : null;
+    const sig = `${currentLang}|${recent.length}|${last ? last.id : 0}`;
+    if (sig === lastDanmakuSignature) return;
+    lastDanmakuSignature = sig;
+
+    const platNames = {
+      bilibili: "B站",
+      xhs: "小红书",
+      douyin: "抖音",
+      twitch: "TW",
+      youtube: "YT",
+      local: "弹幕",
+    };
+
+    const frag = document.createDocumentFragment();
+    recent.forEach((m) => {
+      const row = document.createElement("div");
+      const act = String(m.action || "");
+      row.className = act ? "danmaku-row has-action" : "danmaku-row";
+
+      const pKey = String(m.platform || "local").toLowerCase();
+      const plat = document.createElement("span");
+      plat.className = `dm-plat plat-${pKey.replace(/[^a-z0-9]/g, "")}`;
+      plat.textContent =
+        currentLang === "en" ? pKey.toUpperCase().slice(0, 4) : platNames[pKey] || pKey.toUpperCase().slice(0, 4);
+
+      const user = document.createElement("span");
+      user.className = "dm-user";
+      user.textContent = String(m.user || "Viewer");
+
+      const text = document.createElement("span");
+      text.className = "dm-text";
+      text.textContent = String(m.text || "");
+
+      row.append(plat, user, text);
+
+      if (act) {
+        const badge = document.createElement("span");
+        badge.className = "dm-act";
+        if (act.startsWith("vote:")) {
+          badge.textContent = currentLang === "en" ? `✓#${act.slice(5)}` : `✓票${act.slice(5)}`;
+        } else {
+          badge.textContent = currentLang === "en" ? "⚡CMD" : "⚡指令";
+        }
+        row.appendChild(badge);
+      }
+
+      frag.appendChild(row);
+    });
+    el.danmakuList.textContent = "";
+    el.danmakuList.appendChild(frag);
   }
 
   function renderVotes(votes) {
@@ -1324,8 +1909,24 @@
       const pf = String(dec.production_focus || "apocalypse").toLowerCase();
       el.decProd.textContent = (t.prodNames && t.prodNames[pf]) || pf;
     }
+    if (el.decWinprob) {
+      const wp = Math.max(0, Math.min(100, Number(dec.win_prob ?? 50)));
+      el.decWinprob.textContent = currentLang === "en" ? `WIN ${wp}%` : `胜率 ${wp}%`;
+    }
+    if (el.decTarget) {
+      const tgt = pickBi(dec, "priority_target_zh", "priority_target_en", "");
+      el.decTarget.textContent = tgt
+        ? `🎯 ${tgt}`
+        : currentLang === "en"
+          ? "🎯 Scanning frontline..."
+          : "🎯 锁定前线态势中";
+    }
     if (el.decReasoning) {
-      el.decReasoning.textContent = String(dec.reasoning || "").trim();
+      const reasonText =
+        currentLang === "en"
+          ? String(dec.reasoning_en || dec.reasoning || "").trim()
+          : String(dec.reasoning_zh || dec.reasoning || "").trim();
+      el.decReasoning.textContent = reasonText;
     }
 
     renderCinemaSubtitle(state, dec, src);
@@ -1626,10 +2227,107 @@
       });
     }
 
-    // 1-click Cinema Mode toggle
+    // 1-click Cinema Mode, Broadcast Studio Mode, AI Voice Caster & Config Modal
     if (el.btnCinemaMode) {
       el.btnCinemaMode.addEventListener("click", toggleCinemaMode);
     }
+    if (el.btnBroadcastMode) {
+      el.btnBroadcastMode.addEventListener("click", toggleBroadcastMode);
+    }
+    if (el.btnTtsToggle) {
+      el.btnTtsToggle.addEventListener("click", () => applyTtsState(!ttsEnabled, true));
+    }
+    if (el.btnBroadcastDrawer && el.broadcastModal) {
+      el.btnBroadcastDrawer.addEventListener("click", () => {
+        broadcastModalOpen = !broadcastModalOpen;
+        el.broadcastModal.classList.toggle("hidden", !broadcastModalOpen);
+        el.btnBroadcastDrawer.setAttribute("aria-expanded", String(broadcastModalOpen));
+      });
+    }
+    if (el.bcModalClose && el.broadcastModal) {
+      el.bcModalClose.addEventListener("click", () => {
+        broadcastModalOpen = false;
+        el.broadcastModal.classList.add("hidden");
+        if (el.btnBroadcastDrawer) el.btnBroadcastDrawer.setAttribute("aria-expanded", "false");
+      });
+    }
+    if (el.broadcastModal) {
+      el.broadcastModal.addEventListener("click", (ev) => {
+        if (ev.target === el.broadcastModal) {
+          broadcastModalOpen = false;
+          el.broadcastModal.classList.add("hidden");
+          if (el.btnBroadcastDrawer) el.btnBroadcastDrawer.setAttribute("aria-expanded", "false");
+        }
+      });
+    }
+    if (el.bcConnectForm) {
+      el.bcConnectForm.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const platform = el.bcPlatform ? el.bcPlatform.value : "bilibili";
+        const room_id = el.bcRoomInput ? el.bcRoomInput.value.trim() : "";
+        if (!room_id) return;
+        try {
+          await apiPost("/api/broadcast/connect", { platform, room_id });
+          showToast(
+            currentLang === "en" ? `Connected ${platform} #${room_id}` : `已连接 ${platform} #${room_id}`,
+            false
+          );
+          syncIfWsClosed();
+        } catch (err) {
+          showToast(String(err.message || dict().toastError), true);
+        }
+      });
+    }
+    if (el.bcDisconnectBtn) {
+      el.bcDisconnectBtn.addEventListener("click", async () => {
+        try {
+          await apiPost("/api/broadcast/disconnect");
+          showToast(currentLang === "en" ? "Live chat disconnected" : "已断开直播间连接", false);
+          syncIfWsClosed();
+        } catch (_) {
+          showToast(dict().toastError, true);
+        }
+      });
+    }
+    if (el.bcDemoToggle) {
+      el.bcDemoToggle.addEventListener("click", async () => {
+        const cur = Boolean(appState && appState.broadcast && appState.broadcast.demo_chat_enabled);
+        try {
+          await apiPost("/api/broadcast/demo-chat", { enabled: !cur });
+          syncIfWsClosed();
+        } catch (_) {
+          showToast(dict().toastError, true);
+        }
+      });
+    }
+    if (el.bcTestChatForm) {
+      el.bcTestChatForm.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const user = (el.bcTestUser && el.bcTestUser.value.trim()) || "Viewer";
+        const text = (el.bcTestText && el.bcTestText.value.trim()) || "";
+        if (!text) return;
+        try {
+          await apiPost("/api/chat/ingest", { platform: "bilibili", user, text });
+          if (el.bcTestText) el.bcTestText.value = "";
+          syncIfWsClosed();
+        } catch (_) {
+          showToast(dict().toastError, true);
+        }
+      });
+    }
+    document.querySelectorAll(".bc-copy-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const targetId = btn.getAttribute("data-copy-target");
+        const targetEl = targetId ? document.getElementById(targetId) : null;
+        if (!targetEl) return;
+        try {
+          await navigator.clipboard.writeText(targetEl.textContent.trim());
+          showToast(dict().toastCopied, false);
+        } catch (_) {
+          showToast(dict().toastError, true);
+        }
+      });
+    });
 
     // Strict-origin live AI Cursor intent listener from RA2 :4000 iframe
     window.addEventListener("message", (event) => {
@@ -1678,6 +2376,22 @@
       if (!OVERLAY_MODE && (ev.key === "c" || ev.key === "C")) {
         ev.preventDefault();
         toggleCinemaMode();
+        return;
+      }
+      if (!OVERLAY_MODE && (ev.key === "b" || ev.key === "B")) {
+        ev.preventDefault();
+        toggleBroadcastMode();
+        return;
+      }
+      if (!OVERLAY_MODE && (ev.key === "v" || ev.key === "V")) {
+        ev.preventDefault();
+        applyTtsState(!ttsEnabled, true);
+        return;
+      }
+      if (ev.key === "Escape" && broadcastModalOpen && el.broadcastModal) {
+        broadcastModalOpen = false;
+        el.broadcastModal.classList.add("hidden");
+        if (el.btnBroadcastDrawer) el.btnBroadcastDrawer.setAttribute("aria-expanded", "false");
       }
     });
 
@@ -2871,7 +3585,9 @@
      ========================================================================== */
 
   function boot() {
+    applyBroadcastMode(broadcastMode, false);
     applyCinemaMode(cinemaMode, false);
+    applyTtsState(ttsEnabled, false);
     applyStaticI18n();
     wireEvents();
 

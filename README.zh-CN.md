@@ -9,6 +9,7 @@
 <p>
   <a href="README.md">English</a> ·
   <a href="README.zh-CN.md"><strong>简体中文</strong></a> ·
+  <a href="docs/BROADCAST-GUIDE.md">直播演播室与弹幕接入指南</a> ·
   <a href="docs/MCP-GUIDE.md">MCP 与智能体接入指南</a> ·
   <a href="docs/ARCHITECTURE.md">系统架构文档</a>
 </p>
@@ -67,7 +68,8 @@
 - **零卡顿快慢双循环**：慢层大模型或外部 MCP 智能体按战略节奏（约 12 秒或按需唤醒）规划宏观方向与双语解说；快层 5–10 Hz 持续执行暴兵、防空、拆塔集火、残血重甲回撤（`<28% HP`）与自动导播追踪，战斗永不掉帧。
 - **严格战争迷雾公平机制**：所有输入给大脑与 MCP 工具的敌军情报均经 `getVisibleUnits` 过滤（`fog_safe: true`）——即使在观战界面开启「无迷雾」方便观众看清全局，AI 依然 100% 遵守迷雾规则、绝不作弊。
 - **跨局复盘记忆**：每局结束以原子写盘方式将胜负、战损比（K/D）、时长与终局战术写入 `data/lessons.json`（保留最近 12 局，并将最近 3 局经验注入下局战略简报）。
-- **中英文双语战情室 + OBS 透明叠层**：支持 `?lang=zh` / `?lang=en` 一键切换，并将 `/?overlay=1` 直接作为透明浏览器源叠加在直播画面上方。
+- **电竞级直播演播室（`?broadcast=1`）与全平台弹幕互动**：一键开启电视级 16:9 直播画面——自带顶部**实时胜率拉锯条 + 今日战绩**、右下角**DeepSeek 实时决策舱**（实时中文解说 + 透明中文决策思路 + 锁敌目标 + 胜率走势折线图）、高光淘汰横幅、内置 **AI 语音解说（TTS，快捷键 `V`）**，并原生支持 **B站 / Twitch 直连弹幕**与 **小红书 / 抖音 / YouTube Webhook（`POST /api/chat/ingest`）**、一键生成 OBS 场景包（`scripts/generate-obs-scene.ps1`）。详见 [直播接入指南](docs/BROADCAST-GUIDE.md)。
+- **中英文双语战情室 + OBS 透明叠层**：支持 `?lang=zh` / `?lang=en` 一键切换，并将 `/?broadcast=1` 或 `/?overlay=1` 直接作为 1920×1080 浏览器源接入 OBS Studio。
 
 ---
 
@@ -101,9 +103,17 @@ Windows PowerShell 也可直接运行一键启动脚本：
 ```
 
 在浏览器中打开：
+- **电竞直播演播室（推荐 OBS 单源直推）**：`http://127.0.0.1:8790/?broadcast=1&lang=zh`
 - **中文战情室**：`http://127.0.0.1:8790/?lang=zh`
 - **英文战情室**：`http://127.0.0.1:8790/?lang=en`
-- **OBS 透明直播叠层**：`http://127.0.0.1:8790/?overlay=1&lang=zh`（或 `lang=en`）
+- **OBS 透明直播叠层**：`http://127.0.0.1:8790/?overlay=1&lang=zh`（追加 `&panels=1` 可同步显示胜率条、实时弹幕与 AI 决策舱）
+
+<div align="center">
+  <img src="docs/media/broadcast-studio-zh.gif" alt="AI Carry 电竞级直播演播室（?broadcast=1）实时演示 — DeepSeek 实时中文决策舱、胜率拉锯条、淘汰高光横幅、实时直播弹幕 1–4 投票、虚拟 AI 鼠标与双边虚线意图" width="100%" />
+  <sub><em><strong>电竞直播演播室（<code>/?broadcast=1&amp;lang=zh</code>）：</strong>一键切换纯正 16:9 直播间画面——顶部实时胜率拉锯条 + 今日战绩、右下角 DeepSeek 实时决策舱（中文思考链 + 胜率折线）、右上角实时滚动弹幕（观众扣 1–4 自动改战术）与 45 秒轮次投票倒计时。</em></sub>
+</div>
+
+<br />
 
 <div align="center">
   <img src="docs/media/sandbox-1v4-zh.gif" alt="AI Carry 中文战情室 HUD 实时动图 — 内置 1v4 红警 2 实时战术沙盘、激光/导弹/磁暴交火、DeepSeek 实时中文战略解说、战术雷达与 1–4 观众投票" width="100%" />

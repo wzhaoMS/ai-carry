@@ -173,10 +173,69 @@ class CommanderDecision(BaseModel):
     commentary_zh: str = "装甲集群正在前线集火推进。"
     commentary_en: str = "Armored column focusing fire on the frontline."
     reasoning: str = ""
+    reasoning_zh: str = ""
+    reasoning_en: str = ""
+    win_prob: int = Field(default=50, ge=0, le=100)
+    threat_level: Literal["low", "medium", "high", "critical"] = "low"
+    priority_target_zh: str = ""
+    priority_target_en: str = ""
+    decision_id: int = 0
     source: Literal["deepseek", "vote", "user", "fallback"] = "fallback"
     model: str = "deepseek-v4.1-flash"
     latency_ms: int = 0
     timestamp: float = 0.0
+
+
+class HighlightEvent(BaseModel):
+    id: int
+    ts: float
+    kind: Literal["ko", "clash", "pivot", "vote_win", "base_alert", "tech", "victory", "defeat"] = "clash"
+    title_zh: str
+    title_en: str
+    detail_zh: str = ""
+    detail_en: str = ""
+    accent: str = "#ef4444"
+
+
+class PowerPoint(BaseModel):
+    elapsed_s: float
+    win_prob: int = Field(default=50, ge=0, le=100)
+    own_armor: int = 0
+    enemy_losses: int = 0
+    own_losses: int = 0
+    cash: int = 0
+
+
+class SessionStats(BaseModel):
+    matches_played: int = 0
+    wins: int = 0
+    losses: int = 0
+    win_streak: int = 0
+    best_streak: int = 0
+    total_kills: int = 0
+    total_losses: int = 0
+    fastest_win_s: Optional[float] = None
+
+
+class DanmakuMessage(BaseModel):
+    id: int
+    ts: float
+    platform: str = "local"
+    user: str = "Viewer"
+    text: str = ""
+    action: str = ""
+
+
+class BroadcastStatus(BaseModel):
+    connected_platform: str = ""
+    room_id: str = ""
+    connected: bool = False
+    demo_chat_enabled: bool = False
+    vote_round: int = 1
+    vote_window_s: float = 45.0
+    vote_remaining_s: float = 45.0
+    total_danmaku: int = 0
+    last_error: str = ""
 
 
 class VoteOptionState(BaseModel):
@@ -209,7 +268,13 @@ class WarRoomState(BaseModel):
     active_tactic_en: str = "Frontline Focus"
     user_directive: str = ""
     decision: CommanderDecision = Field(default_factory=CommanderDecision)
+    decision_history: List[CommanderDecision] = Field(default_factory=list)
     votes: List[VoteOptionState] = Field(default_factory=list)
     snapshot: GameSnapshot = Field(default_factory=GameSnapshot)
     logs: List[LogEntry] = Field(default_factory=list)
     lessons_count: int = 0
+    highlights: List[HighlightEvent] = Field(default_factory=list)
+    power_timeline: List[PowerPoint] = Field(default_factory=list)
+    session_stats: SessionStats = Field(default_factory=SessionStats)
+    danmaku: List[DanmakuMessage] = Field(default_factory=list)
+    broadcast: BroadcastStatus = Field(default_factory=BroadcastStatus)

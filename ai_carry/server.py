@@ -24,15 +24,18 @@ from ai_carry.adapters.openra_tcp import OpenRATcpAdapter
 from ai_carry.adapters.ra2_web import RA2WebAdapter
 from ai_carry.adapters.sim_ra2 import SimRA2Adapter
 from ai_carry.brain.fast_loop import FastTacticalController
-from ai_carry.brain.llm_commander import LocalLLMCommander
+from ai_carry.brain.llm_commander import LocalLLMCommander, estimate_win_prob
 from ai_carry.brain.votes import TacticalVoteManager
+from ai_carry.broadcast.danmaku import LiveDanmakuHub
 from ai_carry.config import Settings
 from ai_carry.core.models import (
     CommanderDecision,
     GameCommand,
     GameSnapshot,
+    HighlightEvent,
     LogEntry,
     MatchRules,
+    PowerPoint,
     TACTIC_LABELS,
     TacticId,
     WarRoomState,
@@ -205,6 +208,27 @@ class OrdersRequest(BaseModel):
     orders: List[UnitOrderItem] = Field(..., min_length=1, max_length=MAX_DIRECT_ORDERS)
 
 
+class ChatIngestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    platform: str = Field(default="local", min_length=1, max_length=24)
+    user: str = Field(default="Viewer", min_length=1, max_length=40)
+    text: str = Field(..., min_length=1, max_length=160)
+
+
+class BroadcastConnectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    platform: Literal["bilibili", "twitch"]
+    room_id: str = Field(..., min_length=1, max_length=64)
+
+
+class BroadcastDemoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+
+
 class CarryRuntime:
     """Owns the dual-loop lifecycle (fast tactical loop + async local DeepSeek commander)."""
 
@@ -231,12 +255,26 @@ class CarryRuntime:
             production_focus=self.production_focus,
             commentary_zh="战情室就绪，苏俄装甲集群正在集结推进。",
             commentary_en="War Room online; Soviet armor column advancing.",
+            reasoning_zh="等待首轮战况采样，准备按照地图资源与敌军动向制定推进方案。",
+            reasoning_en="Awaiting initial telemetry sweep to pick opening strategy.",
+            win_prob=50,
+            threat_level="low",
             source="fallback",
             model=self.settings.llm_model,
             timestamp=time.time(),
         )
+        self.decision_history: Deque[CommanderDecision] = deque(maxlen=8)
+        self.highlights: Deque[HighlightEvent] = deque(maxlen=12)
+        self._highlight_seq: int = 1
+        self._power_timeline_by_adapter: Dict[str, Deque[PowerPoint]] = {}
+        self._last_timeline_elapsed: Dict[str, float] = {}
+        self._alive_enemies_by_adapter: Dict[str, Set[str]] = {}
+        self._armor_milestone_match: Dict[str, int] = {}
+        self._last_base_alert_ts: Dict[str, float] = {}
+
         self.logs: Deque[LogEntry] = deque(maxlen=60)
         self._override_seq: int = 0
+        self._last_tactic_change_mono: float = 0.0
         self._last_seen_match_by_adapter: Dict[str, int] = {
             "sim_ra2": self.sim_adapter.snapshot().match_number,
         }
@@ -251,6 +289,13 @@ class CarryRuntime:
         self._openra_io_task: Optional[asyncio.Task[Any]] = None
         self._tasks: List[asyncio.Task[Any]] = []
         self._running = False
+
+        self.danmaku = LiveDanmakuHub(
+            on_vote=self.cast_vote,
+            on_command=self.apply_chat_tactic_command,
+            get_snapshot=lambda: self.current_adapter.snapshot(),
+            on_state_changed=self._broadcast_warroom_state,
+        )
 
         self._add_log(
             "event",
@@ -276,6 +321,33 @@ class CarryRuntime:
 
     def _add_log(self, kind: Literal["llm", "user", "vote", "event", "engine"], zh: str, en: str, detail: str = "") -> None:
         self.logs.append(LogEntry(ts=time.time(), kind=kind, text_zh=zh, text_en=en, detail=detail))
+
+    def _emit_highlight(
+        self,
+        kind: Literal["ko", "clash", "pivot", "vote_win", "base_alert", "tech", "victory", "defeat"],
+        title_zh: str,
+        title_en: str,
+        detail_zh: str = "",
+        detail_en: str = "",
+        accent: str = "#ef4444",
+    ) -> HighlightEvent:
+        ev = HighlightEvent(
+            id=self._highlight_seq,
+            ts=time.time(),
+            kind=kind,
+            title_zh=title_zh[:64],
+            title_en=title_en[:80],
+            detail_zh=detail_zh[:96],
+            detail_en=detail_en[:120],
+            accent=accent,
+        )
+        self._highlight_seq += 1
+        self.highlights.append(ev)
+        return ev
+
+    def _record_decision(self, dec: CommanderDecision) -> None:
+        self.decision = dec
+        self.decision_history.append(dec)
 
     def set_mode(self, mode: AdapterMode) -> None:
         self.adapter_mode = mode
@@ -345,31 +417,85 @@ class CarryRuntime:
             self.active_tactic = TacticId.DEFEND_BASE
 
         self._override_seq += 1
+        self._last_tactic_change_mono = time.monotonic()
         self._add_log("user", f"指挥官插话：{clean}", f"Commander Override: {clean}")
         self._wake_llm.set()
         return {"ok": True, "directive": clean, "active_tactic": self.active_tactic.value}
+
+    def apply_chat_tactic_command(self, text: str) -> Dict[str, Any]:
+        """Safe keyword-only routing for untrusted live-stream !ai chat commands (never injected into LLM prompt)."""
+        low = str(text or "").strip().lower()
+        tactic: Optional[TacticId] = None
+        if any(k in low for k in ("发育", "补矿", "暴矿", "boom")):
+            tactic = TacticId.BOOM_ECONOMY
+        elif any(k in low for k in ("拆塔", "光棱", "防御塔", "核电", "电站", "turret", "prism")):
+            tactic = TacticId.FOCUS_TURRETS
+        elif any(k in low for k in ("断敌", "断经济", "断矿", "切矿", "采矿车", "矿车", "矿场", "raid", "harvester", "economy")):
+            tactic = TacticId.RAID_ECONOMY
+        elif any(k in low for k in ("总攻", "推平", "一波", "all out", "all-out", "rush", "push")):
+            tactic = TacticId.ALL_OUT_ATTACK
+        elif any(k in low for k in ("集火", "前线", "frontline", "focus")):
+            tactic = TacticId.FRONTLINE_FOCUS
+        elif any(k in low for k in ("守", "防守", "回防", "保矿", "defend", "hold")):
+            tactic = TacticId.DEFEND_BASE
+
+        if tactic is None:
+            return {"ok": False, "reason": "unrecognized_tactic_keyword"}
+
+        lbl = TACTIC_LABELS[tactic]
+        self.active_tactic = tactic
+        self._override_seq += 1
+        self._last_tactic_change_mono = time.monotonic()
+        est_prob, est_threat = estimate_win_prob(self.current_adapter.snapshot())
+        self._record_decision(
+            CommanderDecision(
+                tactic=tactic,
+                production_focus=self.production_focus,
+                commentary_zh=f"采纳直播间战术指令：【{lbl['zh']}】！",
+                commentary_en=f"Viewer chat tactic accepted: {lbl['en']}!",
+                reasoning_zh=f"直播间观众触发安全关键词路由，已切换至【{lbl['zh']}】。",
+                reasoning_en=f"Viewer chat keyword routed safely to {lbl['en']}.",
+                win_prob=est_prob,
+                threat_level=est_threat,  # type: ignore[arg-type]
+                source="vote",
+                model="live-chat",
+                latency_ms=0,
+                timestamp=time.time(),
+            )
+        )
+        self._add_log("vote", f"弹幕指令生效：{lbl['zh']}", f"Chat command applied: {lbl['en']}")
+        self._wake_fast.set()
+        return {"ok": True, "active_tactic": tactic.value}
 
     def apply_tactic(self, req: TacticRequest) -> Dict[str, Any]:
         self.active_tactic = req.tactic
         self.production_focus = req.production_focus
         self.user_directive = ""
         self._override_seq += 1
+        self._last_tactic_change_mono = time.monotonic()
 
         lbl = TACTIC_LABELS[req.tactic]
         comm_zh = req.commentary_zh.strip() or f"战术切换：【{lbl['zh']}】（生产优先：{req.production_focus}）"
         comm_en = req.commentary_en.strip() or f"Tactic set to {lbl['en']} (production: {req.production_focus})."
         reasoning = req.reasoning.strip()
 
-        self.decision = CommanderDecision(
-            tactic=req.tactic,
-            production_focus=req.production_focus,
-            commentary_zh=comm_zh[:120],
-            commentary_en=comm_en[:180],
-            reasoning=reasoning[:240],
-            source="user",
-            model="mcp-agent",
-            latency_ms=0,
-            timestamp=time.time(),
+        est_prob, est_threat = estimate_win_prob(self.current_adapter.snapshot())
+        self._record_decision(
+            CommanderDecision(
+                tactic=req.tactic,
+                production_focus=req.production_focus,
+                commentary_zh=comm_zh[:120],
+                commentary_en=comm_en[:180],
+                reasoning=reasoning[:240],
+                reasoning_zh=(reasoning[:140] or f"MCP 外部智能体接管战术，切换为【{lbl['zh']}】。"),
+                reasoning_en=(reasoning[:180] or f"MCP agent switched tactic to {lbl['en']}."),
+                win_prob=est_prob,
+                threat_level=est_threat,  # type: ignore[arg-type]
+                source="user",
+                model="mcp-agent",
+                latency_ms=0,
+                timestamp=time.time(),
+            )
         )
         self._add_log(
             "user",
@@ -473,6 +599,7 @@ class CarryRuntime:
         self._last_seen_match_by_adapter[self.adapter_mode] = self.current_adapter.snapshot().match_number
         self._recorded_match_over_by_adapter[self.adapter_mode] = 0
         self._override_seq += 1
+        self._last_tactic_change_mono = time.monotonic()
         self._add_log("event", "已开启新对局", "Started a new match")
         self._wake_llm.set()
 
@@ -491,9 +618,21 @@ class CarryRuntime:
                     # discard stale tactic overwrite and immediately re-wake the LLM loop.
                     self._wake_llm.set()
                     return dec
-                self.decision = dec
+                prev_tactic = self.active_tactic
+                self._record_decision(dec)
                 self.active_tactic = dec.tactic
                 self.production_focus = dec.production_focus
+                if dec.tactic != prev_tactic:
+                    self._last_tactic_change_mono = time.monotonic()
+                    lbl = TACTIC_LABELS[dec.tactic]
+                    self._emit_highlight(
+                        "pivot",
+                        f"🧠 DeepSeek 变阵：{lbl['zh']}",
+                        f"🧠 DeepSeek Pivot: {lbl['en']}",
+                        detail_zh=dec.commentary_zh,
+                        detail_en=dec.commentary_en,
+                        accent="#38bdf8",
+                    )
                 if start_directive and self.user_directive == start_directive:
                     # Clear directive once reflected by DeepSeek or fallback so future votes can steer
                     self.user_directive = ""
@@ -501,7 +640,7 @@ class CarryRuntime:
                     "llm",
                     f"[{dec.source}] {dec.commentary_zh}",
                     f"[{dec.source}] {dec.commentary_en}",
-                    detail=f"{dec.tactic.value} · {dec.production_focus} · {dec.latency_ms}ms",
+                    detail=f"{dec.tactic.value} · {dec.production_focus} · 胜率{dec.win_prob}% · {dec.latency_ms}ms",
                 )
                 return dec
             finally:
@@ -511,14 +650,107 @@ class CarryRuntime:
         adapter_key = snap.adapter
         prev = self._last_seen_match_by_adapter.get(adapter_key, 0)
         self._last_seen_match_by_adapter[adapter_key] = snap.match_number
-        if prev != 0 and snap.match_number != prev and adapter_key == self.adapter_mode:
-            if self.user_directive:
-                self.user_directive = ""
-            self._override_seq += 1
+        if prev != 0 and snap.match_number != prev:
+            self._power_timeline_by_adapter[adapter_key] = deque(maxlen=40)
+            self._last_timeline_elapsed[adapter_key] = -999.0
+            self._alive_enemies_by_adapter.pop(adapter_key, None)
+            self._armor_milestone_match.pop(adapter_key, None)
+            if adapter_key == self.adapter_mode:
+                if self.user_directive:
+                    self.user_directive = ""
+                self._override_seq += 1
+
+        # Sample win-probability & army power timeline every ~3s for sparkline chart
+        timeline = self._power_timeline_by_adapter.setdefault(adapter_key, deque(maxlen=40))
+        last_el = self._last_timeline_elapsed.get(adapter_key, -999.0)
+        est_prob, _est_threat = estimate_win_prob(snap)
+        if snap.elapsed_s < last_el:
+            timeline.clear()
+            last_el = -999.0
+        if snap.elapsed_s - last_el >= 3.0 or not timeline:
+            self._last_timeline_elapsed[adapter_key] = snap.elapsed_s
+            blended = est_prob
+            if adapter_key == self.adapter_mode and self.decision.source == "deepseek" and not snap.match_over:
+                blended = int(round(0.45 * self.decision.win_prob + 0.55 * est_prob))
+            timeline.append(
+                PowerPoint(
+                    elapsed_s=round(snap.elapsed_s, 1),
+                    win_prob=max(0, min(100, blended)),
+                    own_armor=snap.armor_count,
+                    enemy_losses=snap.losses_enemy,
+                    own_losses=snap.losses_own,
+                    cash=snap.cash,
+                )
+            )
+
+        # Event-driven broadcast highlights (active adapter only)
+        if adapter_key == self.adapter_mode and not snap.match_over:
+            current_alive = {p.id for p in snap.players if not p.is_self and p.alive}
+            prev_alive = self._alive_enemies_by_adapter.get(adapter_key)
+            if prev_alive is not None:
+                eliminated_ids = prev_alive - current_alive
+                for eid in eliminated_ids:
+                    victim = next((p for p in snap.players if p.id == eid), None)
+                    v_zh = victim.name_zh if victim else eid
+                    v_en = victim.name_en if victim else eid
+                    self._emit_highlight(
+                        "ko",
+                        f"🔥 淘汰 {v_zh}！",
+                        f"🔥 Eliminated {v_en}!",
+                        detail_zh=f"剩余 {len(current_alive)} 家敌军 · 敌损 {snap.losses_enemy}",
+                        detail_en=f"{len(current_alive)} enemies remaining · {snap.losses_enemy} enemy losses",
+                        accent="#f97316",
+                    )
+                    self._wake_llm.set()
+            self._alive_enemies_by_adapter[adapter_key] = current_alive
+
+            # Heavy armor surge milestone
+            if snap.armor_count >= 10 and self._armor_milestone_match.get(adapter_key) != snap.match_number:
+                self._armor_milestone_match[adapter_key] = snap.match_number
+                self._emit_highlight(
+                    "tech",
+                    f"🛡️ 装甲集群成型（{snap.armor_count} 辆坦克）！",
+                    f"🛡️ Heavy Armor Ready ({snap.armor_count} Tanks)!",
+                    detail_zh="钢铁洪流已集结，准备发起决战攻势",
+                    detail_en="Armored spearhead assembled for decisive push",
+                    accent="#facc15",
+                )
+
+            # Base under attack alert (25s cooldown)
+            if snap.own_buildings and snap.visible_enemies:
+                bx = sum(b.x for b in snap.own_buildings) / len(snap.own_buildings)
+                by = sum(b.y for b in snap.own_buildings) / len(snap.own_buildings)
+                near = sum(
+                    1
+                    for e in snap.visible_enemies
+                    if (e.x - bx) * (e.x - bx) + (e.y - by) * (e.y - by) <= 24.0 * 24.0
+                )
+                now_mono = time.monotonic()
+                if near >= 3 and now_mono - self._last_base_alert_ts.get(adapter_key, -999.0) >= 25.0:
+                    self._last_base_alert_ts[adapter_key] = now_mono
+                    self._emit_highlight(
+                        "base_alert",
+                        f"🚨 基地遇袭！{near} 支敌军逼近防线",
+                        f"🚨 Base Under Attack! ({near} Hostiles)",
+                        detail_zh="防线警报拉响，战情室紧急调兵回援",
+                        detail_en="Emergency defense perimeter triggered",
+                        accent="#ef4444",
+                    )
+                    self._wake_llm.set()
 
         if snap.match_over and snap.match_number != self._recorded_match_over_by_adapter.get(adapter_key, 0):
             self._recorded_match_over_by_adapter[adapter_key] = snap.match_number
             lesson = self.commander.record_match_lesson(snap, self.active_tactic)
+            won = bool(lesson.get("won"))
+            if adapter_key == self.adapter_mode:
+                self._emit_highlight(
+                    "victory" if won else "defeat",
+                    f"🏆 第 {snap.match_number} 局大胜！K/D {lesson['kd_ratio']}" if won else f"💥 第 {snap.match_number} 局惜败",
+                    f"🏆 Match #{snap.match_number} VICTORY! K/D {lesson['kd_ratio']}" if won else f"💥 Match #{snap.match_number} DEFEAT",
+                    detail_zh=f"今日战绩 {self.commander.session_stats.wins}胜 {self.commander.session_stats.losses}负 · 连胜 {self.commander.session_stats.win_streak}",
+                    detail_en=f"Session {self.commander.session_stats.wins}W-{self.commander.session_stats.losses}L · Streak {self.commander.session_stats.win_streak}",
+                    accent="#22c55e" if won else "#ef4444",
+                )
             self._add_log(
                 "event",
                 f"第 {snap.match_number} 局结束：{snap.winner_zh}（复盘已记录）",
@@ -529,6 +761,7 @@ class CarryRuntime:
     def build_warroom_state(self) -> WarRoomState:
         snap = self.current_adapter.snapshot()
         lbl = TACTIC_LABELS[self.active_tactic]
+        timeline = list(self._power_timeline_by_adapter.get(snap.adapter, ()))
         return WarRoomState(
             adapter_mode=self.adapter_mode,
             ra2_engine_connected=self.ra2_adapter.connected,
@@ -542,10 +775,20 @@ class CarryRuntime:
             active_tactic_en=lbl["en"],
             user_directive=self.user_directive,
             decision=self.decision,
+            decision_history=list(self.decision_history)[-6:],
             votes=self.votes.export_state(self.active_tactic),
             snapshot=snap,
             logs=list(self.logs)[-25:],
             lessons_count=len(self.commander.lessons),
+            highlights=list(self.highlights)[-8:],
+            power_timeline=timeline,
+            session_stats=self.commander.session_stats,
+            danmaku=self.danmaku.recent_messages(18),
+            broadcast=self.danmaku.export_status(
+                vote_round=self.votes.vote_round,
+                vote_window_s=self.votes.window_s,
+                vote_remaining_s=self.votes.remaining_s(),
+            ),
         )
 
     def _schedule_ws_close(self, ws: WebSocket, code: int = 1013, timeout: float = 5.0) -> asyncio.Task[Any]:
@@ -610,6 +853,7 @@ class CarryRuntime:
         self._closing_tasks.clear()
         self._openra_io_task = None
         self._openra_io_in_flight = False
+        await self.danmaku.stop()
         self.openra_adapter.close()
 
     async def _run_openra_io_cycle(self) -> None:
@@ -641,7 +885,44 @@ class CarryRuntime:
                 dt = now - last_ts
                 last_ts = now
 
-                self.votes.maybe_roll_window()
+                rolled, winner_tactic, total_v, last_vote_ts = self.votes.roll_window_with_winner()
+                if (
+                    rolled
+                    and winner_tactic is not None
+                    and total_v > 0
+                    and not self.user_directive
+                    and last_vote_ts > self._last_tactic_change_mono
+                ):
+                    lbl = TACTIC_LABELS[winner_tactic]
+                    self.active_tactic = winner_tactic
+                    self._override_seq += 1
+                    self._last_tactic_change_mono = time.monotonic()
+                    est_prob, est_threat = estimate_win_prob(self.current_adapter.snapshot())
+                    self._record_decision(
+                        CommanderDecision(
+                            tactic=winner_tactic,
+                            production_focus=self.production_focus,
+                            commentary_zh=f"本轮观众投票锁定：【{lbl['zh']}】（{total_v}票）！",
+                            commentary_en=f"Audience vote locked: {lbl['en']} ({total_v} votes)!",
+                            reasoning_zh=f"第 {self.votes.vote_round - 1} 轮投票由【{lbl['zh']}】胜出，全军执行。",
+                            reasoning_en=f"Vote round #{self.votes.vote_round - 1} won by {lbl['en']}.",
+                            win_prob=est_prob,
+                            threat_level=est_threat,  # type: ignore[arg-type]
+                            source="vote",
+                            model="audience-vote",
+                            latency_ms=0,
+                            timestamp=time.time(),
+                        )
+                    )
+                    self._emit_highlight(
+                        "vote_win",
+                        f"📣 观众投票生效：{lbl['zh']}（{total_v}票）",
+                        f"📣 Audience Vote Locked: {lbl['en']} ({total_v} votes)",
+                        detail_zh=f"进入第 {self.votes.vote_round} 轮战术投票",
+                        detail_en=f"Starting vote round #{self.votes.vote_round}",
+                        accent="#a855f7",
+                    )
+                    self._wake_llm.set()
                 adapter = self.current_adapter
                 adapter.step(dt)
 
@@ -818,6 +1099,65 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     @app.get("/api/lessons")
     async def api_lessons() -> Dict[str, Any]:
         return {"lessons": rt.commander.lessons}
+
+    @app.get("/api/broadcast/status")
+    async def api_broadcast_status() -> Dict[str, Any]:
+        return {
+            "ok": True,
+            "broadcast": rt.danmaku.export_status(
+                vote_round=rt.votes.vote_round,
+                vote_window_s=rt.votes.window_s,
+                vote_remaining_s=rt.votes.remaining_s(),
+            ).model_dump(),
+            "session_stats": rt.commander.session_stats.model_dump(),
+            "highlights": [h.model_dump() for h in list(rt.highlights)[-8:]],
+            "danmaku": [d.model_dump() for d in rt.danmaku.recent_messages(18)],
+        }
+
+    @app.post("/api/chat/ingest")
+    async def api_chat_ingest(req: ChatIngestRequest) -> Dict[str, Any]:
+        try:
+            msg = rt.danmaku.ingest(req.platform, req.user, req.text)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if rt._warroom_clients:
+            await rt._broadcast_warroom_state()
+        return {"ok": True, "message": msg.model_dump(), "active_tactic": rt.active_tactic.value}
+
+    @app.post("/api/broadcast/connect")
+    async def api_broadcast_connect(req: BroadcastConnectRequest) -> Dict[str, Any]:
+        try:
+            res = await rt.danmaku.connect(req.platform, req.room_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        rt._add_log(
+            "event",
+            f"已连接直播间：{req.platform} #{req.room_id}",
+            f"Connected live chat: {req.platform} #{req.room_id}",
+        )
+        if rt._warroom_clients:
+            await rt._broadcast_warroom_state()
+        return res
+
+    @app.post("/api/broadcast/disconnect")
+    async def api_broadcast_disconnect() -> Dict[str, Any]:
+        await rt.danmaku.disconnect()
+        rt._add_log("event", "已断开直播间弹幕连接", "Disconnected live chat stream")
+        if rt._warroom_clients:
+            await rt._broadcast_warroom_state()
+        return {"ok": True}
+
+    @app.post("/api/broadcast/demo-chat")
+    async def api_broadcast_demo_chat(req: BroadcastDemoRequest) -> Dict[str, Any]:
+        enabled = rt.danmaku.set_demo_chat(req.enabled)
+        rt._add_log(
+            "event",
+            "已开启直播弹幕模拟预览" if enabled else "已关闭直播弹幕模拟预览",
+            "Enabled live broadcast demo chat" if enabled else "Disabled live broadcast demo chat",
+        )
+        if rt._warroom_clients:
+            await rt._broadcast_warroom_state()
+        return {"ok": True, "demo_chat_enabled": enabled}
 
     @app.websocket("/ws/warroom")
     async def ws_warroom(ws: WebSocket) -> None:

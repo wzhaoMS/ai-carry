@@ -8,11 +8,19 @@
     (function () {
       var params = new URLSearchParams(window.location.search);
       var ov = params.get("overlay");
+      var bc = params.get("broadcast");
       if (ov === "1" || ov === "true") {
         document.documentElement.classList.add("overlay-mode");
+        if (params.get("panels") === "1" || params.get("panels") === "true") {
+          document.documentElement.classList.add("overlay-panels");
+        }
+      } else if (bc === "1" || bc === "true") {
+        document.documentElement.classList.add("broadcast-mode", "broadcast-clean");
       } else {
         try {
-          if (window.localStorage.getItem("ai_carry_cinema_mode") === "1") {
+          if (window.localStorage.getItem("ai_carry_broadcast_mode") === "1") {
+            document.documentElement.classList.add("broadcast-mode");
+          } else if (window.localStorage.getItem("ai_carry_cinema_mode") === "1") {
             document.documentElement.classList.add("cinema-mode");
           }
         } catch (_) {}
@@ -46,6 +54,21 @@
           <button type="button" id="btn-top-mode-sim" class="seg-btn active" data-mode="sim_ra2" data-i18n="modeSim">1v4 沙盘</button>
           <button type="button" id="btn-top-mode-ra2" class="seg-btn" data-mode="ra2_web" data-i18n="modeRa2">RA2 网页 :4000</button>
         </div>
+
+        <button type="button" id="btn-broadcast-mode" class="top-btn top-btn-broadcast" aria-pressed="false" title="直播演播室模式 (快捷键 B)">
+          <span class="broadcast-dot" aria-hidden="true"></span>
+          <span data-i18n="broadcastMode">直播模式</span>
+        </button>
+
+        <button type="button" id="btn-tts-toggle" class="top-btn top-btn-ghost" aria-pressed="false" title="实时 AI 语音解说 (快捷键 V)">
+          <span aria-hidden="true">🔊</span>
+          <span data-i18n="ttsVoice">语音解说</span>
+        </button>
+
+        <button type="button" id="btn-broadcast-drawer" class="top-btn top-btn-ghost" aria-expanded="false" title="连接 B站 / Twitch / 弹幕 / OBS">
+          <span aria-hidden="true">📡</span>
+          <span data-i18n="streamSetup">弹幕/OBS</span>
+        </button>
 
         <button type="button" id="btn-cinema-mode" class="top-btn top-btn-cinema" aria-pressed="false" title="影院模式 (快捷键 C)">
           <span class="cinema-icon" aria-hidden="true">🎥</span>
@@ -227,8 +250,70 @@
             </div>
             <div class="hud-vote-footer">
               <span id="hud-vote-hint" data-i18n="voteHint">按键盘 1-4 或点击投票切换战术</span>
+              <span id="hud-vote-round" class="hud-vote-round">R1 · 45s</span>
+            </div>
+            <div class="hud-vote-timer-track" aria-hidden="true">
+              <div id="hud-vote-timer-fill" class="hud-vote-timer-fill"></div>
             </div>
           </div>
+        </aside>
+
+        <!-- Top-Center Esports Win-Probability Tug-of-War & Live Scoreboard Bar -->
+        <div id="broadcast-top-bar" class="broadcast-top-bar" aria-label="Broadcast Win Probability and Scoreboard">
+          <div class="live-pill">
+            <span class="live-pill-dot" aria-hidden="true"></span>
+            <span data-i18n="liveBadge">LIVE</span>
+          </div>
+          <div class="winprob-bar-wrap">
+            <div class="winprob-labels">
+              <span id="winprob-own-label" class="winprob-own">我方苏俄 50%</span>
+              <span id="winprob-threat-pill" class="winprob-threat threat-low">稳态推进</span>
+              <span id="winprob-enemy-label" class="winprob-enemy">敌军 50%</span>
+            </div>
+            <div class="winprob-track">
+              <div id="winprob-own-fill" class="winprob-own-fill" style="width: 50%"></div>
+              <div class="winprob-mid-mark" aria-hidden="true"></div>
+            </div>
+          </div>
+          <div id="session-record-pill" class="session-record-pill" title="Session Win/Loss Record">
+            <span id="session-record-text">战绩 0胜 0负</span>
+          </div>
+        </div>
+
+        <!-- Spring-Animated Esports Highlight / Kill-Feed Banner -->
+        <div id="highlight-banner" class="highlight-banner hidden" role="status" aria-live="polite">
+          <span id="highlight-title" class="highlight-title"></span>
+          <span id="highlight-detail" class="highlight-detail"></span>
+        </div>
+
+        <!-- Right-Edge Transparent Live Audience Danmaku Rail (Broadcast Mode) -->
+        <aside id="danmaku-rail" class="danmaku-rail" aria-label="Live Audience Chat">
+          <div class="danmaku-rail-head">
+            <span class="danmaku-head-title" data-i18n="danmakuTitle">实时弹幕 · 扣 1-4 改战术</span>
+            <span id="danmaku-source-badge" class="danmaku-source-badge">READY</span>
+          </div>
+          <div id="danmaku-list" class="danmaku-list"></div>
+        </aside>
+
+        <!-- Bottom-Right Floating Live AI Brain Decision Cabin (Broadcast & OBS Modes) -->
+        <aside id="ai-brain-cabin" class="ai-brain-cabin" aria-label="Live AI Strategic Brain">
+          <div class="brain-cabin-head">
+            <span class="brain-cabin-badge">
+              <span id="brain-pulse-dot" class="brain-pulse-dot"></span>
+              <span id="brain-model-label">DEEPSEEK · 实时决策</span>
+            </span>
+            <span class="brain-cabin-meta">
+              <span id="brain-winprob-chip" class="brain-winprob-chip">胜率 50%</span>
+              <span id="brain-latency-chip" class="brain-latency-chip">0ms</span>
+            </span>
+          </div>
+          <div id="brain-callout" class="brain-callout">战情室就绪，DeepSeek 正在观察战场态势。</div>
+          <div id="brain-reasoning" class="brain-reasoning"></div>
+          <div class="brain-footer-row">
+            <span id="brain-target-pill" class="brain-target-pill">🎯 前线侦察中</span>
+            <canvas id="brain-sparkline" class="brain-sparkline" width="120" height="28" aria-label="Win Probability Trend"></canvas>
+          </div>
+          <div id="brain-history-strip" class="brain-history-strip"></div>
         </aside>
 
         <!-- Floating DeepSeek Live Broadcast Subtitle Pill (Cinema Mode) -->
@@ -318,6 +403,7 @@
           <div class="card-header">
             <h3 class="card-title" data-i18n="latestDecision">最新战略决策</h3>
             <div class="decision-meta">
+              <span id="dec-winprob" class="winprob-chip">50%</span>
               <span id="dec-source" class="source-pill">FALLBACK</span>
               <span id="dec-time" class="dec-time">--:--:--</span>
             </div>
@@ -336,6 +422,11 @@
               <span class="dec-tag-k" data-i18n="prodFocusLabel">生产重心</span>
               <span id="dec-prod" class="dec-tag-v">天启坦克</span>
             </div>
+          </div>
+
+          <div class="dec-spark-row">
+            <span id="dec-target" class="dec-target-pill">🎯 前线侦察中</span>
+            <canvas id="sidebar-sparkline" class="sidebar-sparkline" width="116" height="24" aria-label="Win Probability Sparkline"></canvas>
           </div>
 
           <div id="dec-intent-badge" class="dec-intent-badge hidden" aria-live="polite">
@@ -419,6 +510,64 @@
         </section>
       </aside>
     </main>
+  </div>
+
+  <!-- Broadcast Studio & Live Danmaku Config Drawer -->
+  <div id="broadcast-modal" class="broadcast-modal hidden" role="dialog" aria-modal="true" aria-labelledby="bc-modal-title">
+    <div class="bc-modal-card">
+      <div class="bc-modal-head">
+        <h2 id="bc-modal-title" data-i18n="bcModalTitle">📡 直播演播室 · 弹幕与 OBS 配置</h2>
+        <button type="button" id="bc-modal-close" class="icon-close-btn" aria-label="Close">×</button>
+      </div>
+
+      <div class="bc-section">
+        <div class="bc-section-label" data-i18n="bcConnectTitle">直连直播间弹幕（观众扣 1-4 自动改战术，!ai 下指挥）</div>
+        <form id="bc-connect-form" class="bc-connect-form" autocomplete="off">
+          <select id="bc-platform" aria-label="Platform">
+            <option value="bilibili">Bilibili 直播间号</option>
+            <option value="twitch">Twitch 频道名</option>
+          </select>
+          <input id="bc-room-input" type="text" maxlength="64" placeholder="如：21452505 或 channel" />
+          <button type="submit" id="bc-connect-btn" class="primary-btn" data-i18n="bcConnectBtn">连接</button>
+          <button type="button" id="bc-disconnect-btn" class="action-btn hidden" data-i18n="bcDisconnectBtn">断开</button>
+        </form>
+        <div id="bc-conn-status" class="bc-conn-status">未连接外部直播间（可直接用 Webhook POST /api/chat/ingest 接入抖音/小红书/YouTube）</div>
+      </div>
+
+      <div class="bc-section">
+        <div class="bc-row-between">
+          <span class="bc-section-label" data-i18n="bcDemoTitle">直播效果预览（自动模拟观众弹幕 + 投票联动）</span>
+          <button type="button" id="bc-demo-toggle" class="rule-toggle" aria-pressed="false">
+            <span class="rule-dot"></span>
+            <span id="bc-demo-label" data-i18n="bcDemoOff">开启模拟弹幕</span>
+          </button>
+        </div>
+        <form id="bc-test-chat-form" class="bc-test-form" autocomplete="off">
+          <input id="bc-test-user" type="text" maxlength="24" value="热心观众" placeholder="昵称" />
+          <input id="bc-test-text" type="text" maxlength="120" placeholder="发一条测试弹幕，如：3 全军总攻！ 或 !ai 优先拆光棱塔" />
+          <button type="submit" class="action-btn action-btn-accent" data-i18n="bcSendTest">发弹幕</button>
+        </form>
+      </div>
+
+      <div class="bc-section">
+        <div class="bc-section-label" data-i18n="bcObsTitle">OBS Studio 浏览器源地址（1920×1080 · 60fps 一键复制）</div>
+        <div class="bc-url-row">
+          <span class="bc-url-tag">全屏演播室</span>
+          <code id="bc-url-broadcast" class="bc-url-code">http://127.0.0.1:8790/?broadcast=1&amp;lang=zh</code>
+          <button type="button" class="mini-btn bc-copy-btn" data-copy-target="bc-url-broadcast" data-i18n="copyBtn">复制</button>
+        </div>
+        <div class="bc-url-row">
+          <span class="bc-url-tag">透明叠加层</span>
+          <code id="bc-url-overlay" class="bc-url-code">http://127.0.0.1:8790/?overlay=1&amp;lang=zh</code>
+          <button type="button" class="mini-btn bc-copy-btn" data-copy-target="bc-url-overlay" data-i18n="copyBtn">复制</button>
+        </div>
+        <div class="bc-url-row">
+          <span class="bc-url-tag">弹幕 Webhook</span>
+          <code id="bc-url-webhook" class="bc-url-code">POST http://127.0.0.1:8790/api/chat/ingest</code>
+          <button type="button" class="mini-btn bc-copy-btn" data-copy-target="bc-url-webhook" data-i18n="copyBtn">复制</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Subtle feedback toast (hidden in OBS overlay mode) -->

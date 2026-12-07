@@ -11,14 +11,22 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 from ai_carry.config import Settings
-from ai_carry.core.models import CommanderDecision, GameSnapshot, TACTIC_LABELS, TacticId, VoteOptionState
+from ai_carry.core.models import (
+    CommanderDecision,
+    GameSnapshot,
+    SessionStats,
+    TACTIC_LABELS,
+    TacticId,
+    VoteOptionState,
+)
 
 logger = logging.getLogger(__name__)
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
+_VALID_THREATS = frozenset({"low", "medium", "high", "critical"})
 
-SYSTEM_PROMPT = """You are AI Carry (AI 代打), an elite Red Alert 2 RTS strategic commander running locally on ROG20.
-You command the fast tactical engine by choosing ONE strategic tactic, a primary production unit focus, and concise bilingual (Chinese + English) War Room commentary.
+SYSTEM_PROMPT = """You are AI Carry (AI 代打), an elite Red Alert 2 RTS strategic commander & live esports caster running locally.
+You command the fast tactical engine by choosing ONE strategic tactic, a primary production unit focus, an honest win probability estimate, and vivid bilingual War Room commentary + transparent tactical reasoning.
 
 Allowed `tactic` values (exact strings):
 - "focus_turrets" (1 优先拆塔 / Focus enemy Prism Towers & Patriots first)
@@ -29,14 +37,73 @@ Allowed `tactic` values (exact strings):
 - "boom_economy" (暴矿发育 / Expand refineries & harvesters before pushing)
 
 Allowed `production_focus` values: "apocalypse", "rhino", "flak", "v3".
+Allowed `threat_level` values: "low", "medium", "high", "critical".
 
 Rules:
 1. If the human commander gives an explicit directive, prioritize it immediately unless base survival requires defense.
 2. Respect audience tactical vote leader when ties/close battles happen.
 3. Counter heavy enemy Rocketeers (air) with "flak"; counter heavy Prism Towers with "v3" or "apocalypse".
 4. Output ONLY a single valid JSON object with keys:
-   {"tactic": "...", "production_focus": "...", "commentary_zh": "<=28 Chinese chars punchy broadcast callout", "commentary_en": "<=16 words punchy English callout", "reasoning": "<=30 words brief rationale"}
+   {"tactic": "...", "production_focus": "...", "win_prob": 55, "threat_level": "medium", "priority_target_zh": "<=14中文字符优先目标", "priority_target_en": "<=24 chars priority target", "commentary_zh": "<=28 Chinese chars punchy broadcast callout", "commentary_en": "<=16 words punchy English callout", "reasoning_zh": "<=48 Chinese chars clear tactical rationale shown live to viewers", "reasoning_en": "<=26 words brief rationale"}
 """
+
+
+def estimate_win_prob(snap: GameSnapshot) -> tuple[int, str]:
+    """Deterministic live battlefield advantage (0..100) and threat level."""
+    if snap.match_over:
+        won = any(p.is_self and p.alive for p in snap.players) and not any(
+            not p.is_self and p.alive for p in snap.players
+        )
+        return (100, "low") if won else (0, "critical")
+
+    enemies = [p for p in snap.players if not p.is_self]
+    alive_enemies = sum(1 for p in enemies if p.alive)
+    eliminated_enemies = max(0, len(enemies) - alive_enemies)
+
+    score = 50.0
+    score += eliminated_enemies * 11.0
+    if alive_enemies >= 3:
+        score -= 8.0
+    elif alive_enemies == 1:
+        score += 6.0
+
+    own_power = snap.armor_count * 3.0 + len(snap.own_units) * 0.8 + len(snap.own_buildings) * 1.4
+    vis_enemy_power = len(snap.visible_enemies) * 2.1 + len(snap.visible_enemy_buildings) * 1.1
+    score += max(-22.0, min(26.0, (own_power - vis_enemy_power) * 0.9))
+
+    kd_delta = snap.losses_enemy - snap.losses_own
+    score += max(-16.0, min(20.0, kd_delta * 1.15))
+
+    econ_bonus = min(8.0, (snap.cash / 2500.0) + snap.refineries * 1.2 + snap.harvesters * 0.9)
+    score += econ_bonus - 3.5
+
+    # Check immediate threat near own base
+    near_threats = 0
+    if snap.own_buildings and snap.visible_enemies:
+        bx = sum(b.x for b in snap.own_buildings) / len(snap.own_buildings)
+        by = sum(b.y for b in snap.own_buildings) / len(snap.own_buildings)
+        for e in snap.visible_enemies:
+            dx = e.x - bx
+            dy = e.y - by
+            if (dx * dx + dy * dy) <= 26.0 * 26.0:
+                near_threats += 1
+
+    if near_threats >= 5:
+        score -= 14.0
+    elif near_threats >= 3:
+        score -= 7.0
+
+    prob = max(8, min(95, int(round(score))))
+
+    if near_threats >= 5 or prob <= 28:
+        threat = "critical"
+    elif near_threats >= 2 or prob <= 44 or len(snap.visible_enemies) >= 10:
+        threat = "high"
+    elif snap.engagement.active or len(snap.visible_enemies) >= 4:
+        threat = "medium"
+    else:
+        threat = "low"
+    return prob, threat
 
 
 def parse_commander_json(raw_text: str) -> Optional[Dict[str, Any]]:
@@ -74,7 +141,10 @@ class LocalLLMCommander:
         self.settings = settings
         self._external_client = client
         self._lessons_path: Path = settings.data_dir / "lessons.json"
+        self._stats_path: Path = settings.data_dir / "session_stats.json"
         self.lessons: List[Dict[str, Any]] = self._load_lessons()
+        self.session_stats: SessionStats = self._load_session_stats()
+        self._decision_seq: int = 0
         self.last_ok: bool = False
         self.last_error: str = ""
 
@@ -87,6 +157,28 @@ class LocalLLMCommander:
         except Exception:
             pass
         return []
+
+    def _load_session_stats(self) -> SessionStats:
+        try:
+            if self._stats_path.exists():
+                data = json.loads(self._stats_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return SessionStats(**data)
+        except Exception:
+            pass
+        return SessionStats()
+
+    def _save_session_stats(self) -> None:
+        try:
+            self.settings.ensure_dirs()
+            tmp = self._stats_path.with_suffix(".tmp")
+            tmp.write_text(
+                json.dumps(self.session_stats.model_dump(), ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            os.replace(tmp, self._stats_path)
+        except OSError as exc:
+            logger.warning("Failed to persist session stats to %s: %s", self._stats_path, exc)
 
     def record_match_lesson(self, snap: GameSnapshot, active_tactic: TacticId) -> Dict[str, Any]:
         won = any(p.is_self and p.alive for p in snap.players) and not any(
@@ -109,6 +201,24 @@ class LocalLLMCommander:
         }
         self.lessons.append(entry)
         self.lessons = self.lessons[-12:]
+
+        # Update persistent broadcast scoreboard
+        st = self.session_stats
+        st.matches_played += 1
+        st.total_kills += max(0, int(snap.losses_enemy))
+        st.total_losses += max(0, int(snap.losses_own))
+        if won:
+            st.wins += 1
+            st.win_streak += 1
+            if st.win_streak > st.best_streak:
+                st.best_streak = st.win_streak
+            if snap.elapsed_s > 0 and (st.fastest_win_s is None or snap.elapsed_s < st.fastest_win_s):
+                st.fastest_win_s = round(float(snap.elapsed_s), 1)
+        else:
+            st.losses += 1
+            st.win_streak = 0
+        self._save_session_stats()
+
         try:
             self.settings.ensure_dirs()
             tmp = self._lessons_path.with_suffix(".tmp")
@@ -131,9 +241,11 @@ class LocalLLMCommander:
         enemy_turrets = sum(1 for b in snap.visible_enemy_buildings if b.category == "defense")
         vote_summary = ", ".join(f"{v.key}:{v.tactic.value}={v.votes}" for v in votes)
         lesson_lines = "; ".join(x.get("note", "") for x in self.lessons[-3:]) or "None yet"
+        est_prob, est_threat = estimate_win_prob(snap)
 
         return (
             f"Match #{snap.match_number} | Map: {snap.map_name} | Time: {int(snap.elapsed_s)}s\n"
+            f"Telemetry Advantage Estimate: WinProb={est_prob}% | Threat={est_threat}\n"
             f"Economy: Cash=${snap.cash}, Power={snap.power_provided}/{snap.power_used}, "
             f"Refineries={snap.refineries}, Harvesters={snap.harvesters}\n"
             f"Own Army: Total={len(snap.own_units)}, Armor={snap.armor_count}, Losses={snap.losses_own}\n"
@@ -180,13 +292,25 @@ class LocalLLMCommander:
         elif sum(1 for u in snap.visible_enemies if u.category == "air") >= 4:
             prod = "flak"
 
+        est_prob, est_threat = estimate_win_prob(snap)
+        self._decision_seq += 1
         lbl = TACTIC_LABELS[tactic]
+        target_zh = snap.engagement.target_zh or "前线敌军集群"
+        target_en = snap.engagement.target_en or "Frontline Enemy Column"
+        reason_zh = f"依据战况（装甲 {snap.armor_count} · 资金 ${snap.cash} · 胜率 {est_prob}%）维持【{lbl['zh']}】节奏。"
         return CommanderDecision(
             tactic=tactic,
             production_focus=prod,
             commentary_zh=f"执行【{lbl['zh']}】，装甲集群持续压制前线。",
             commentary_en=f"Executing {lbl['en']}; armored column pressing forward.",
             reasoning=reason,
+            reasoning_zh=reason_zh,
+            reasoning_en=reason[:180],
+            win_prob=est_prob,
+            threat_level=est_threat,  # type: ignore[arg-type]
+            priority_target_zh=target_zh[:40],
+            priority_target_en=target_en[:50],
+            decision_id=self._decision_seq,
             source="fallback",
             model=self.settings.llm_model,
             latency_ms=0,
@@ -216,7 +340,7 @@ class LocalLLMCommander:
                 {"role": "user", "content": brief},
             ],
             "temperature": 0.25,
-            "max_tokens": 384,
+            "max_tokens": 512,
         }
 
         t0 = time.perf_counter()
@@ -243,8 +367,27 @@ class LocalLLMCommander:
             lbl = TACTIC_LABELS[tactic]
             comm_zh = str(parsed.get("commentary_zh") or f"切换【{lbl['zh']}】战术推进。").strip()[:80]
             comm_en = str(parsed.get("commentary_en") or f"Switching to {lbl['en']}.").strip()[:120]
-            reasoning = str(parsed.get("reasoning") or "").strip()[:180]
+            reasoning_en = str(parsed.get("reasoning_en") or parsed.get("reasoning") or "").strip()[:180]
+            reasoning_zh = str(parsed.get("reasoning_zh") or "").strip()[:140]
+            if not reasoning_zh:
+                reasoning_zh = f"结合当前兵力（{snap.armor_count} 装甲）与战场态势，采用【{lbl['zh']}】压制对手。"
+            reasoning = reasoning_en or reasoning_zh
 
+            est_prob, est_threat = estimate_win_prob(snap)
+            raw_prob = parsed.get("win_prob")
+            if isinstance(raw_prob, (int, float)) and not isinstance(raw_prob, bool) and 0 <= raw_prob <= 100:
+                blended_prob = int(round(0.6 * float(raw_prob) + 0.4 * float(est_prob)))
+                win_prob = max(0, min(100, blended_prob))
+            else:
+                win_prob = est_prob
+
+            raw_threat = str(parsed.get("threat_level") or est_threat).strip().lower()
+            threat_level = raw_threat if raw_threat in _VALID_THREATS else est_threat
+
+            target_zh = str(parsed.get("priority_target_zh") or snap.engagement.target_zh or "").strip()[:40]
+            target_en = str(parsed.get("priority_target_en") or snap.engagement.target_en or "").strip()[:50]
+
+            self._decision_seq += 1
             self.last_ok = True
             self.last_error = ""
             return CommanderDecision(
@@ -253,6 +396,13 @@ class LocalLLMCommander:
                 commentary_zh=comm_zh,
                 commentary_en=comm_en,
                 reasoning=reasoning,
+                reasoning_zh=reasoning_zh,
+                reasoning_en=reasoning_en,
+                win_prob=win_prob,
+                threat_level=threat_level,  # type: ignore[arg-type]
+                priority_target_zh=target_zh,
+                priority_target_en=target_en,
+                decision_id=self._decision_seq,
                 source="deepseek",
                 model=self.settings.llm_model,
                 latency_ms=latency_ms,
