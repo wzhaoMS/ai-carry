@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Carry · AI 代打 | 战情室 War Room</title>
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search);
+      var ov = params.get("overlay");
+      if (ov === "1" || ov === "true") {
+        document.documentElement.classList.add("overlay-mode");
+      } else {
+        try {
+          if (window.localStorage.getItem("ai_carry_cinema_mode") === "1") {
+            document.documentElement.classList.add("cinema-mode");
+          }
+        } catch (_) {}
+      }
+      var ql = params.get("lang");
+      if (ql === "en") {
+        document.documentElement.lang = "en";
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body data-mode="sim_ra2">
+  <div id="app-shell">
+    <!-- Top Control Bar (hidden in ?overlay=1 OBS mode) -->
+    <header id="top-bar">
+      <div class="top-brand">
+        <span class="star-emblem" aria-hidden="true">★</span>
+        <div class="top-brand-text">
+          <span class="brand-main" data-i18n="brandTitle">AI Carry · AI 代打</span>
+          <span class="brand-sub" data-i18n="brandSub">红警 2 战情室与大模型指挥台</span>
+        </div>
+        <span id="ws-pill" class="status-pill status-connecting">
+          <span class="status-dot"></span>
+          <span id="ws-pill-text">连接中</span>
+        </span>
+      </div>
+
+      <div class="top-actions">
+        <div class="segmented-control top-mode-switch" role="group" aria-label="Battlefield Mode">
+          <button type="button" id="btn-top-mode-sim" class="seg-btn active" data-mode="sim_ra2" data-i18n="modeSim">1v4 沙盘</button>
+          <button type="button" id="btn-top-mode-ra2" class="seg-btn" data-mode="ra2_web" data-i18n="modeRa2">RA2 网页 :4000</button>
+        </div>
+
+        <button type="button" id="btn-cinema-mode" class="top-btn top-btn-cinema" aria-pressed="false" title="影院模式 (快捷键 C)">
+          <span class="cinema-icon" aria-hidden="true">🎥</span>
+          <span data-i18n="cinemaMode">影院模式</span>
+        </button>
+
+        <a id="btn-obs-link" class="top-btn top-btn-ghost" href="/?overlay=1" target="_blank" rel="noopener noreferrer" data-i18n="obsOverlay">
+          OBS 透明层
+        </a>
+
+        <button type="button" id="btn-lang-toggle" class="top-btn top-btn-lang" aria-label="Toggle Language">
+          <span class="lang-opt" data-lang-opt="zh">中</span>
+          <span class="lang-sep">/</span>
+          <span class="lang-opt" data-lang-opt="en">EN</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main id="app-main">
+      <!-- Center Battlefield Viewport + Floating Broadcast HUD + Bottom Ticker -->
+      <section id="stage-panel" aria-label="Battlefield Stage">
+        <!-- Mode 1: 60fps 1v4 Sandbox Canvas -->
+        <div id="sim-viewport" class="viewport-layer">
+          <canvas id="battlefield-canvas"></canvas>
+
+          <!-- Classic RA2 Tactical Radar Minimap -->
+          <div id="minimap-wrap" aria-label="Tactical Radar Minimap">
+            <div class="minimap-header">
+              <span class="minimap-title" data-i18n="radarTitle">战术雷达</span>
+              <span id="minimap-units-summary" class="minimap-meta">0 vs 0</span>
+            </div>
+            <div class="minimap-canvas-frame">
+              <canvas id="minimap-canvas" width="172" height="172"></canvas>
+            </div>
+          </div>
+
+          <!-- Match Over Broadcast Banner -->
+          <div id="match-banner" class="match-banner hidden" role="status" aria-live="polite">
+            <div class="match-banner-kicker" id="match-banner-kicker">MATCH COMPLETE</div>
+            <div class="match-banner-winner" id="match-banner-winner">苏俄胜利</div>
+            <div class="match-banner-stats" id="match-banner-stats"></div>
+          </div>
+        </div>
+
+        <!-- Mode 2: Real RA2 Web Engine Embedded Viewport -->
+        <div id="ra2-viewport" class="viewport-layer hidden">
+          <iframe
+            id="ra2-iframe"
+            title="Red Alert 2 Web Engine"
+            allow="autoplay; fullscreen; gamepad"
+          ></iframe>
+
+          <div id="ra2-toolbar">
+            <div id="ra2-control-bar" class="ra2-control-bar" role="toolbar" aria-label="RA2 Live Controls">
+              <div id="ra2-speed-group" class="ra2-speed-group" role="group" aria-label="Game Speed">
+                <button type="button" class="ra2-speed-pill" data-speed="1" aria-pressed="false">1×</button>
+                <button type="button" class="ra2-speed-pill" data-speed="2" aria-pressed="false">2×</button>
+                <button type="button" class="ra2-speed-pill" data-speed="3" aria-pressed="false">3×</button>
+                <button type="button" class="ra2-speed-pill active" data-speed="5" aria-pressed="true">5×</button>
+                <button type="button" class="ra2-speed-pill" data-speed="10" aria-pressed="false">10×</button>
+              </div>
+              <span class="ra2-ctrl-sep" aria-hidden="true"></span>
+              <div id="ra2-toggle-group" class="ra2-toggle-group" role="group" aria-label="RA2 Visual Options">
+                <button type="button" id="ra2-toggle-nofog" class="ra2-toggle-pill active" data-pref="noFog" aria-pressed="true">
+                  <span class="ra2-pill-dot"></span>
+                  <span data-i18n="ra2NoFog">无迷雾</span>
+                </button>
+                <button type="button" id="ra2-toggle-cursor" class="ra2-toggle-pill active" data-pref="cursor" aria-pressed="true">
+                  <span class="ra2-pill-dot"></span>
+                  <span data-i18n="ra2Cursor">模拟鼠标</span>
+                </button>
+                <button type="button" id="ra2-toggle-autocam" class="ra2-toggle-pill active" data-pref="autoCam" aria-pressed="true">
+                  <span class="ra2-pill-dot"></span>
+                  <span data-i18n="ra2AutoCam">自动导播</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="ra2-toolbar-actions">
+              <span id="ra2-conn-badge" class="ra2-badge ra2-badge-wait">
+                <span class="status-dot"></span>
+                <span id="ra2-conn-text">等待 :4000 连接</span>
+              </span>
+              <button type="button" id="ra2-reload-btn" class="ra2-action-btn ra2-action-icon" title="Reload RA2 Engine">↻</button>
+              <a id="ra2-open-tab" class="ra2-action-btn" href="http://127.0.0.1:4000/?aicarry_demo=1&aicarry_speed=5&aicarry_nofog=1&aicarry_cursor=1&aicarry_autocam=1&aicarry_rematch=1&aicarry_round=1&lang=zh" target="_blank" rel="noopener noreferrer" data-i18n="openRa2Tab">
+                打开完整页签
+              </a>
+              <button type="button" id="ra2-guide-toggle" class="ra2-action-btn ra2-action-icon" title="Quick Guide" aria-expanded="false">?</button>
+            </div>
+          </div>
+
+          <aside id="ra2-guide-card" class="ra2-guide-card hidden" aria-label="RA2 Quick Setup Guide">
+            <div class="ra2-guide-header">
+              <span class="ra2-guide-title" data-i18n="ra2GuideTitle">红警 2 网页引擎接入指南</span>
+              <button type="button" id="ra2-guide-close" class="icon-close-btn" aria-label="Close">×</button>
+            </div>
+            <ol class="ra2-guide-steps">
+              <li data-i18n="ra2Step1">确认本地 RA2 网页引擎运行在 :4000，或点击上方「打开完整页签」。</li>
+              <li data-i18n="ra2Step2">因 :4000 与 :8790 属于不同源，通过文件选择器导入 RA2.MIX / LANGUAGE.MIX / MULTI.MIX 建议点击「打开完整页签」操作（也支持拖入文件夹）；本地 Steam 版可直接运行 scripts/link-steam-ra2.ps1。</li>
+              <li data-i18n="ra2Step3">遭遇战选择 AI Carry (AI 代打) 机器人开局，战情室将自动接管并同步实时战况。</li>
+            </ol>
+            <div class="ra2-guide-footer">
+              <span class="ra2-endpoint-chip" id="ra2-url-display">http://127.0.0.1:4000</span>
+              <button type="button" id="ra2-back-sim" class="mini-btn" data-i18n="backToSandbox">切回 1v4 沙盘</button>
+            </div>
+          </aside>
+        </div>
+
+        <!-- Floating Top-Left War Room Broadcast HUD (Visible in both Normal & OBS ?overlay=1 modes) -->
+        <aside id="warroom-hud" aria-label="War Room Tactical HUD">
+          <div class="hud-header">
+            <div class="hud-title-row">
+              <span class="hud-star" aria-hidden="true">★</span>
+              <h1 id="hud-title">AI 打红警 · 战情室</h1>
+            </div>
+            <div class="hud-sub-row">
+              <span id="hud-subtitle" class="hud-subtitle">我方 苏俄·红 1 对 4</span>
+              <span class="hud-badges">
+                <span id="hud-round-badge" class="hud-round-badge">第1局</span>
+                <span id="hud-fog-badge" class="hud-fog-badge" data-i18n="fogSafe">战争迷雾</span>
+              </span>
+            </div>
+          </div>
+
+          <div class="hud-engagement">
+            <div class="hud-headline-row">
+              <span id="hud-cam-dot" class="cam-dot"></span>
+              <span id="hud-headline" class="hud-headline">镜头内 · 双方对射</span>
+            </div>
+            <div id="hud-matchup" class="hud-matchup">我方·天启坦克 对 4家盟军防线</div>
+          </div>
+
+          <div class="hud-tactic-strip">
+            <span id="hud-tactic-dot" class="tactic-pulse-dot"></span>
+            <span id="hud-tactic-name" class="hud-tactic-name">前线集火</span>
+            <span id="hud-combat-state" class="hud-combat-badge">已交火</span>
+            <span class="hud-sep" aria-hidden="true">·</span>
+            <span id="hud-target" class="hud-target">前线推进中</span>
+          </div>
+
+          <div id="hud-intent-row" class="hud-intent-row hidden" aria-live="polite">
+            <span class="intent-icon" aria-hidden="true">🖱️</span>
+            <span class="intent-prefix" data-i18n="lastAiClick">实时微操</span>
+            <span id="hud-intent-text" class="intent-text"></span>
+          </div>
+
+          <div id="hud-directive-row" class="hud-directive-row hidden">
+            <span class="directive-tag" data-i18n="directiveTag">指挥官插话</span>
+            <span id="hud-directive-text" class="directive-text"></span>
+          </div>
+
+          <div class="hud-vote-section">
+            <div id="vote-grid" class="vote-grid" role="group" aria-label="Tactical Voting">
+              <button type="button" class="vote-btn" data-key="1" data-tactic="focus_turrets">
+                <span class="vote-fill"></span>
+                <span class="vote-key">1</span>
+                <span class="vote-label">优先拆塔</span>
+                <span class="vote-count">0票</span>
+              </button>
+              <button type="button" class="vote-btn" data-key="2" data-tactic="raid_economy">
+                <span class="vote-fill"></span>
+                <span class="vote-key">2</span>
+                <span class="vote-label">断敌经济</span>
+                <span class="vote-count">0票</span>
+              </button>
+              <button type="button" class="vote-btn" data-key="3" data-tactic="all_out_attack">
+                <span class="vote-fill"></span>
+                <span class="vote-key">3</span>
+                <span class="vote-label">全军总攻</span>
+                <span class="vote-count">0票</span>
+              </button>
+              <button type="button" class="vote-btn active" data-key="4" data-tactic="frontline_focus">
+                <span class="vote-fill"></span>
+                <span class="vote-key">4</span>
+                <span class="vote-label">前线集火</span>
+                <span class="vote-count">0票</span>
+              </button>
+            </div>
+            <div class="hud-vote-footer">
+              <span id="hud-vote-hint" data-i18n="voteHint">按键盘 1-4 或点击投票切换战术</span>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Floating DeepSeek Live Broadcast Subtitle Pill (Cinema Mode) -->
+        <div id="cinema-subtitle" class="cinema-subtitle" role="status" aria-live="polite">
+          <span id="cinema-sub-badge" class="cinema-sub-badge src-deepseek">
+            <span class="cinema-sub-dot" aria-hidden="true"></span>
+            <span id="cinema-sub-model">DEEPSEEK</span>
+          </span>
+          <span id="cinema-sub-text" class="cinema-sub-text">战情室就绪，苏俄装甲集群正在集结推进。</span>
+          <span id="cinema-sub-latency" class="cinema-sub-latency">0ms</span>
+        </div>
+
+        <!-- Bottom Broadcast Ticker Bar (Visible in both Normal & OBS ?overlay=1 modes) -->
+        <footer id="broadcast-ticker" aria-label="Broadcast Telemetry Ticker">
+          <div class="ticker-brand-block">
+            <div class="ticker-brand-badge">
+              <span class="ticker-star" aria-hidden="true">★</span>
+              <span id="ticker-brand">AI Carry · AI 代打</span>
+            </div>
+            <div id="ticker-rules" class="ticker-rules">资金保底 · 我方生产倍率 ×2</div>
+          </div>
+
+          <div class="ticker-divider" aria-hidden="true"></div>
+
+          <div class="ticker-match-block">
+            <div id="ticker-vs" class="ticker-vs">我方·苏俄·红 VS 4家</div>
+            <div id="ticker-match" class="ticker-match">第 1 局 · Rekoool fast (2-6) · 1 对 4</div>
+          </div>
+
+          <div class="ticker-divider" aria-hidden="true"></div>
+
+          <div id="ticker-enemies" class="ticker-enemies" aria-label="Enemy Factions Status">
+            <!-- Dynamically populated enemy pills -->
+          </div>
+
+          <div class="ticker-telemetry" aria-label="Live Match Telemetry">
+            <div class="tel-chip tel-time" id="tel-time">00:00</div>
+            <div class="tel-chip tel-cash" id="tel-cash">$15,000</div>
+            <div class="tel-chip tel-ref" id="tel-ref">2矿</div>
+            <div class="tel-chip tel-armor" id="tel-armor">10装甲</div>
+            <div class="tel-chip tel-losses" id="tel-losses">我损 0 · 敌损 0</div>
+          </div>
+        </footer>
+      </section>
+
+      <!-- Right DeepSeek-V4.1-Flash Commander Sidebar (hidden in ?overlay=1 OBS mode) -->
+      <aside id="commander-sidebar" aria-label="DeepSeek Commander Dashboard">
+        <!-- 1. Model Status Header -->
+        <section id="llm-header-card" class="cmd-card llm-status-card">
+          <div class="card-row-between">
+            <div class="llm-identity">
+              <span class="llm-chip-label" data-i18n="commanderEngine">战略大脑</span>
+              <h2 id="llm-model-name" class="llm-model-name">deepseek-v4.1-flash</h2>
+            </div>
+            <span id="llm-status-badge" class="llm-badge llm-badge-standby">
+              <span class="status-dot"></span>
+              <span id="llm-status-text">待命</span>
+            </span>
+          </div>
+
+          <div class="llm-metrics-row">
+            <div class="metric-pill">
+              <span class="metric-k" data-i18n="latencyLabel">延迟</span>
+              <span id="llm-latency" class="metric-v">0ms</span>
+            </div>
+            <div class="metric-pill">
+              <span class="metric-k" data-i18n="powerLabel">电力</span>
+              <span id="llm-power" class="metric-v">300/150</span>
+            </div>
+            <button type="button" id="btn-lessons" class="metric-pill metric-pill-btn" aria-expanded="false">
+              <span class="metric-k" data-i18n="lessonsLabel">复盘</span>
+              <span id="llm-lessons-count" class="metric-v">0</span>
+            </button>
+          </div>
+
+          <div id="lessons-drawer" class="lessons-drawer hidden">
+            <div class="lessons-drawer-head">
+              <span data-i18n="lessonsDrawerTitle">战后复盘经验库</span>
+              <button type="button" id="btn-lessons-close" class="icon-close-btn" aria-label="Close">×</button>
+            </div>
+            <ul id="lessons-list" class="lessons-list"></ul>
+          </div>
+        </section>
+
+        <!-- 2. Latest DeepSeek Strategic Decision Card -->
+        <section id="decision-card" class="cmd-card decision-card">
+          <div class="card-header">
+            <h3 class="card-title" data-i18n="latestDecision">最新战略决策</h3>
+            <div class="decision-meta">
+              <span id="dec-source" class="source-pill">FALLBACK</span>
+              <span id="dec-time" class="dec-time">--:--:--</span>
+            </div>
+          </div>
+
+          <blockquote id="dec-commentary" class="dec-commentary">
+            战情室就绪，苏俄装甲集群正在集结推进。
+          </blockquote>
+
+          <div class="dec-tags">
+            <div class="dec-tag">
+              <span class="dec-tag-k" data-i18n="tacticLabel">当前战术</span>
+              <span id="dec-tactic" class="dec-tag-v">前线集火</span>
+            </div>
+            <div class="dec-tag">
+              <span class="dec-tag-k" data-i18n="prodFocusLabel">生产重心</span>
+              <span id="dec-prod" class="dec-tag-v">天启坦克</span>
+            </div>
+          </div>
+
+          <div id="dec-intent-badge" class="dec-intent-badge hidden" aria-live="polite">
+            <span class="intent-icon" aria-hidden="true">🖱️</span>
+            <span class="intent-prefix" data-i18n="lastAiClick">实时微操</span>
+            <span id="dec-intent-text" class="dec-intent-text"></span>
+            <span id="dec-intent-time" class="dec-intent-time"></span>
+          </div>
+
+          <p id="dec-reasoning" class="dec-reasoning"></p>
+        </section>
+
+        <!-- 3. Natural-Language Commander Override -->
+        <section id="override-card" class="cmd-card override-card">
+          <div class="card-header">
+            <h3 class="card-title" data-i18n="overrideTitle">指挥官自然语言插话</h3>
+            <span id="cmd-active-directive" class="pending-badge hidden"></span>
+          </div>
+
+          <form id="cmd-form" class="cmd-form" autocomplete="off">
+            <input
+              id="cmd-input"
+              type="text"
+              maxlength="400"
+              placeholder="输入指令，如：优先拆光棱塔 / 暴天启总攻..."
+              aria-label="Commander override command"
+            />
+            <button type="submit" id="cmd-submit" class="primary-btn" data-i18n="sendBtn">发送</button>
+          </form>
+
+          <div id="quick-chips" class="quick-chips" role="group" aria-label="Quick Commander Directives">
+            <!-- Populated in active language -->
+          </div>
+        </section>
+
+        <!-- 4. Controls & Rules Deck -->
+        <section id="controls-card" class="cmd-card controls-card">
+          <div class="card-header">
+            <h3 class="card-title" data-i18n="controlsTitle">对局控制与规则</h3>
+          </div>
+
+          <div class="action-btn-row">
+            <button type="button" id="btn-think-now" class="action-btn action-btn-accent">
+              <span class="btn-icon" aria-hidden="true">⚡</span>
+              <span data-i18n="thinkNow">立即思考</span>
+            </button>
+            <button type="button" id="btn-next-match" class="action-btn">
+              <span class="btn-icon" aria-hidden="true">↻</span>
+              <span data-i18n="nextMatch">下一局</span>
+            </button>
+          </div>
+
+          <div class="segmented-control sidebar-mode-switch" role="group" aria-label="Adapter Mode">
+            <button type="button" id="btn-mode-sim" class="seg-btn active" data-mode="sim_ra2" data-i18n="modeSim">1v4 沙盘</button>
+            <button type="button" id="btn-mode-ra2" class="seg-btn" data-mode="ra2_web" data-i18n="modeRa2">RA2 网页 :4000</button>
+          </div>
+
+          <div class="rules-grid" role="group" aria-label="Match Rules">
+            <button type="button" id="toggle-fair-mode" class="rule-toggle" aria-pressed="false">
+              <span class="rule-dot"></span>
+              <span data-i18n="ruleFair">公平模式</span>
+            </button>
+            <button type="button" id="toggle-prod-2x" class="rule-toggle active" aria-pressed="true">
+              <span class="rule-dot"></span>
+              <span data-i18n="ruleProd2x">生产 ×2</span>
+            </button>
+            <button type="button" id="toggle-auto-rematch" class="rule-toggle active" aria-pressed="true">
+              <span class="rule-dot"></span>
+              <span data-i18n="ruleAutoRematch">自动重开</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 5. Real-Time War Room Event & Thought Feed -->
+        <section id="feed-card" class="cmd-card feed-card">
+          <div class="card-header">
+            <h3 class="card-title" data-i18n="feedTitle">战情实时动态</h3>
+            <span id="feed-count" class="feed-count">0</span>
+          </div>
+          <div id="log-feed" class="log-feed" role="log" aria-live="polite"></div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Subtle feedback toast (hidden in OBS overlay mode) -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

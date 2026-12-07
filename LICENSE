@@ -1,0 +1,49 @@
+MIT License
+
+Copyright (c) 2026 AI Carry Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+===============================================================================
+THIRD-PARTY ENGINE, BRIDGE & GAME ASSET NOTICE
+===============================================================================
+
+1. Scope of the MIT License
+   The MIT License above applies to all original AI Carry source code in this
+   repository, including the Python control plane (`ai_carry/`), Universal MCP
+   server (`ai_carry/mcp_server.py`), deterministic fast tactical loop, local
+   LLM commander, War Room web HUD (`web/`), scripts, tests, and documentation.
+
+2. External Open-Source Game Engines (Not Bundled)
+   AI Carry communicates over local IPC (WebSocket / TCP) with optional
+   third-party open-source game engines that users install separately:
+   - `ts-redalert2` (GPL-3.0) — connected via `ws://127.0.0.1:8790/ws/engine`.
+   - `OpenRA` / `OpenCodeAlert` (GPL-3.0) — connected via local TCP JSON-RPC
+     on `127.0.0.1:7445`.
+   These engines are NOT vendored into this repository and remain governed by
+   their respective upstream licenses.
+
+3. Strict Copyright & Game Asset Boundary
+   This repository contains ZERO copyrighted Electronic Arts / Westwood Studios
+   game files — no `.MIX` archives (`RA2.MIX`, `LANGUAGE.MIX`, `MULTI.MIX`),
+   no audio, no cinematics, no maps, and no proprietary artwork. Users must
+   supply their own legally obtained copies of Command & Conquer: Red Alert 2
+   or OpenRA game assets locally on their own machines. Command & Conquer and
+   Red Alert are trademarks of Electronic Arts Inc.; this project is an
+   independent, non-affiliated open-source research and gaming framework.

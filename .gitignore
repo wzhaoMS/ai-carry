@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Node / Bun / Engines (bootstrapped locally, never committed)
+node_modules/
+engines/
+.artifacts/
+*.log
+
+# Game assets (NEVER commit copyrighted game files)
+*.mix
+*.MIX
+*.7z
+*.iso
+*.cab
+assets_local/
+
+# Env / Local state
+data/
+.env
+.env.local
+.DS_Store
+Thumbs.db
