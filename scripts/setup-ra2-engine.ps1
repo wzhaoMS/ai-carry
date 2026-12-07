@@ -358,8 +358,8 @@ if ($skNorm -notmatch 'selectSmallDemoLandMap') {
                 if (redColor) {
                     pColor.onColorSelect(redColor, 0);
                 }
-                // Populate up to 3 AI-Normal opponents on 4p land maps (upgraded to Grandmaster bots in BotFactory!)
-                const opponentCount = Math.min(3, Math.max(1, maxSlots - 1));
+                // Populate ALL remaining slots (up to 7 enemies = TRUE 1v7 GAUNTLET!)
+                const opponentCount = Math.min(7, Math.max(1, maxSlots - 1));
                 for (let slotIdx = 1; slotIdx <= opponentCount; slotIdx += 1) {
                     this.buildFormProps().onSlotChange(SlotOccupation.Occupied, slotIdx, AiDifficulty.Normal);
                 }
@@ -398,6 +398,10 @@ if ($skNorm -notmatch 'selectSmallDemoLandMap') {
         "await selectSmallDemoLandMap(this.mapList, this.mapFileLoader, (mode as any)?.mapFilter);",
         "await selectSmallDemoLandMap(this.mapList, this.mapFileLoader, (mode as any)?.mapFilter, getAiCarryRound());"
     )
+    $skChanged = $true
+}
+if ($skNorm -match 'Math\.min\(3, Math\.max\(1, maxSlots - 1\)\)') {
+    $skNorm = $skNorm.Replace('Math.min(3, Math.max(1, maxSlots - 1))', 'Math.min(7, Math.max(1, maxSlots - 1))')
     $skChanged = $true
 }
 if ($skNorm -match 'AiDifficulty\.Brutal') {

@@ -2789,6 +2789,32 @@ html.broadcast-clean #ra2-toolbar {
 html.broadcast-mode #warroom-hud {
   width: 306px;
 }
+html.broadcast-mode .enemy-pill {
+  padding: 3px 7px 3px 6px;
+  font-size: 10.5px;
+  gap: 4px;
+}
+.dm-cta-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 7px;
+  border-radius: 7px;
+  background: rgba(88, 28, 135, 0.28);
+  border: 1px solid rgba(192, 132, 252, 0.38);
+  font-size: 11px;
+  color: #f3e8ff;
+}
+.dm-cta-title {
+  font-weight: 900;
+  color: #fde047;
+  font-size: 11px;
+}
+.dm-cta-cmd {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: #e2e8f0;
+}
 
 /* Broadcast Config Modal */
 .broadcast-modal {

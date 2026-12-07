@@ -158,6 +158,7 @@ class LiveDanmakuHub:
         on_command: Callable[[str], Dict[str, Any]],
         get_snapshot: Callable[[], GameSnapshot],
         on_state_changed: Optional[Callable[[], Awaitable[None]]] = None,
+        on_message: Optional[Callable[[DanmakuMessage], None]] = None,
         vote_cooldown_s: float = 1.5,
         cmd_cooldown_s: float = 8.0,
     ) -> None:
@@ -165,6 +166,7 @@ class LiveDanmakuHub:
         self._on_command = on_command
         self._get_snapshot = get_snapshot
         self._on_state_changed = on_state_changed
+        self._on_message = on_message
         self._vote_cooldown_s = vote_cooldown_s
         self._cmd_cooldown_s = cmd_cooldown_s
 
@@ -249,6 +251,9 @@ class LiveDanmakuHub:
         self._next_id += 1
         self._total_count += 1
         self._messages.append(msg)
+        if self._on_message is not None:
+            with contextlib.suppress(Exception):
+                self._on_message(msg)
         return msg
 
     async def connect(self, platform: str, room_id: str) -> Dict[str, Any]:

@@ -26,10 +26,12 @@ from ai_carry.adapters.sim_ra2 import SimRA2Adapter
 from ai_carry.brain.fast_loop import FastTacticalController
 from ai_carry.brain.llm_commander import LocalLLMCommander, estimate_win_prob
 from ai_carry.brain.votes import TacticalVoteManager
+from ai_carry.broadcast.analytics import StreamAnalyticsTracker
 from ai_carry.broadcast.danmaku import LiveDanmakuHub
 from ai_carry.config import Settings
 from ai_carry.core.models import (
     CommanderDecision,
+    DanmakuMessage,
     GameCommand,
     GameSnapshot,
     HighlightEvent,
@@ -38,6 +40,7 @@ from ai_carry.core.models import (
     PowerPoint,
     TACTIC_LABELS,
     TacticId,
+    VOTE_KEY_TO_TACTIC,
     WarRoomState,
 )
 
@@ -230,6 +233,14 @@ class BroadcastDemoRequest(BaseModel):
     lang: Optional[Literal["zh", "en"]] = None
 
 
+class AnalyticsExperimentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(..., min_length=1, max_length=140)
+    variant: str = Field(default="A", min_length=1, max_length=16)
+    note: str = Field(default="", max_length=160)
+
+
 class CarryRuntime:
     """Owns the dual-loop lifecycle (fast tactical loop + async local DeepSeek commander)."""
 
@@ -299,6 +310,12 @@ class CarryRuntime:
             on_command=self.apply_chat_tactic_command,
             get_snapshot=lambda: self.current_adapter.snapshot(),
             on_state_changed=self._broadcast_warroom_state,
+            on_message=self._on_danmaku_ingested,
+        )
+        self.analytics = StreamAnalyticsTracker(
+            data_dir=self.settings.data_dir,
+            get_channel=lambda: (self.danmaku.connected_platform, self.danmaku.room_id),
+            get_snapshot=lambda: self.current_adapter.snapshot(),
         )
 
         self._add_log(
@@ -352,6 +369,26 @@ class CarryRuntime:
     def _record_decision(self, dec: CommanderDecision) -> None:
         self.decision = dec
         self.decision_history.append(dec)
+
+    def _on_danmaku_ingested(self, msg: DanmakuMessage) -> None:
+        is_vote = msg.action.startswith("vote:") or msg.action == "cmd"
+        self.analytics.record_chat(msg.user, is_vote=is_vote)
+        # Viewer Fame Banner: highlight real Twitch/Bilibili/live viewers when they steer AI tactics!
+        if not self.danmaku.demo_chat_enabled and is_vote:
+            tactic_id = (
+                VOTE_KEY_TO_TACTIC.get(msg.action.split(":", 1)[1])
+                if msg.action.startswith("vote:")
+                else self.active_tactic
+            )
+            lbl = TACTIC_LABELS.get(tactic_id or self.active_tactic, TACTIC_LABELS[self.active_tactic])
+            self._emit_highlight(
+                "vote_win",
+                f"🎮 @{msg.user} 投票操控 → {lbl['zh']}！",
+                f"🎮 @{msg.user} steered AI → {lbl['en']}!",
+                detail_zh="扣 1-4 即可亲自指挥本地 DeepSeek 作战",
+                detail_en="Type 1-4 in Twitch chat to command DeepSeek live!",
+                accent="#a855f7",
+            )
 
     def set_mode(self, mode: AdapterMode) -> None:
         self.adapter_mode = mode
@@ -792,11 +829,15 @@ class CarryRuntime:
                     )
                     self._wake_llm.set()
 
+        if adapter_key == self.adapter_mode:
+            self.analytics.update_gauntlet_from_snapshot(snap, match_ended=False, won=False)
+
         if snap.match_over and snap.match_number != self._recorded_match_over_by_adapter.get(adapter_key, 0):
             self._recorded_match_over_by_adapter[adapter_key] = snap.match_number
             lesson = self.commander.record_match_lesson(snap, self.active_tactic)
             won = bool(lesson.get("won"))
             if adapter_key == self.adapter_mode:
+                self.analytics.update_gauntlet_from_snapshot(snap, match_ended=True, won=won)
                 self._emit_highlight(
                     "victory" if won else "defeat",
                     f"🏆 第 {snap.match_number} 局大胜！K/D {lesson['kd_ratio']}" if won else f"💥 第 {snap.match_number} 局惜败",
@@ -843,6 +884,7 @@ class CarryRuntime:
                 vote_window_s=self.votes.window_s,
                 vote_remaining_s=self.votes.remaining_s(),
             ),
+            analytics=self.analytics.export_state(),
         )
 
     def _schedule_ws_close(self, ws: WebSocket, code: int = 1013, timeout: float = 5.0) -> asyncio.Task[Any]:
@@ -889,11 +931,13 @@ class CarryRuntime:
             asyncio.create_task(self._fast_loop_worker(), name="ai-carry-fast-loop"),
             asyncio.create_task(self._llm_loop_worker(), name="ai-carry-llm-loop"),
         ]
+        await self.analytics.start()
 
     async def stop(self) -> None:
         self._running = False
         self._wake_fast.set()
         self._wake_llm.set()
+        await self.analytics.stop()
         tasks = list(self._tasks)
         if self._openra_io_task is not None:
             tasks.append(self._openra_io_task)
@@ -1212,6 +1256,22 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         if rt._warroom_clients:
             await rt._broadcast_warroom_state()
         return {"ok": True, "demo_chat_enabled": enabled}
+
+    @app.get("/api/analytics")
+    async def api_analytics() -> Dict[str, Any]:
+        return rt.analytics.export_state().model_dump()
+
+    @app.post("/api/analytics/poll")
+    async def api_analytics_poll() -> Dict[str, Any]:
+        return await rt.analytics.poll_once()
+
+    @app.post("/api/analytics/experiment")
+    async def api_analytics_experiment(req: AnalyticsExperimentRequest) -> Dict[str, Any]:
+        try:
+            exp = rt.analytics.register_experiment(req.title, variant=req.variant, note=req.note)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "experiment": exp.model_dump()}
 
     @app.websocket("/ws/warroom")
     async def ws_warroom(ws: WebSocket) -> None:

@@ -238,6 +238,47 @@ class BroadcastStatus(BaseModel):
     last_error: str = ""
 
 
+class TitleExperiment(BaseModel):
+    variant: str = "V1"
+    title: str = ""
+    note: str = ""
+    started_at: float = 0.0
+    ended_at: Optional[float] = None
+    samples: int = 0
+    avg_viewers: float = 0.0
+    peak_viewers: int = 0
+    chat_messages: int = 0
+    votes: int = 0
+    start_followers: int = 0
+    follows_gained: int = 0
+
+
+class StreamAnalyticsState(BaseModel):
+    live: bool = False
+    platform: str = ""
+    channel: str = ""
+    current_viewers: int = 0
+    peak_viewers: int = 0
+    followers: int = 0
+    uptime: str = ""
+    stream_title: str = ""
+    stream_game: str = ""
+    unique_chatters: int = 0
+    chat_per_min: float = 0.0
+    votes_per_min: float = 0.0
+    engagement_pct: float = 0.0
+    gauntlet_mode: str = "1v7"
+    attempts: int = 1
+    current_ko: int = 0
+    total_enemies: int = 7
+    best_ko: int = 0
+    gauntlet_wins: int = 0
+    longest_survival_s: float = 0.0
+    recent_samples: List[Dict[str, Any]] = Field(default_factory=list)
+    experiments: List[TitleExperiment] = Field(default_factory=list)
+    last_poll_ts: float = 0.0
+
+
 class VoteOptionState(BaseModel):
     key: str
     tactic: TacticId
@@ -278,3 +319,4 @@ class WarRoomState(BaseModel):
     session_stats: SessionStats = Field(default_factory=SessionStats)
     danmaku: List[DanmakuMessage] = Field(default_factory=list)
     broadcast: BroadcastStatus = Field(default_factory=BroadcastStatus)
+    analytics: StreamAnalyticsState = Field(default_factory=StreamAnalyticsState)

@@ -606,6 +606,7 @@
     hudVoteTimerFill: document.getElementById("hud-vote-timer-fill"),
 
     broadcastTopBar: document.getElementById("broadcast-top-bar"),
+    gauntletModeBadge: document.getElementById("gauntlet-mode-badge"),
     winprobOwnLabel: document.getElementById("winprob-own-label"),
     winprobThreatPill: document.getElementById("winprob-threat-pill"),
     winprobEnemyLabel: document.getElementById("winprob-enemy-label"),
@@ -1354,7 +1355,9 @@
 
     // 3. Bottom Broadcast Ticker Bar
     if (el.tickerRules) {
-      if (mode === "ra2_web") {
+      if (broadcastMode) {
+        el.tickerRules.textContent = "Open Source MCP · github.com/wzhaoMS/ai-carry";
+      } else if (mode === "ra2_web") {
         el.tickerRules.textContent = t.liveEngineRulesLabel;
       } else if (rules.fair_mode) {
         el.tickerRules.textContent = t.fairModeLabel;
@@ -1500,6 +1503,7 @@
     const dec = state.decision || {};
     const bc = state.broadcast || {};
     const stats = state.session_stats || {};
+    const analytics = state.analytics || {};
     const timeline = Array.isArray(state.power_timeline) ? state.power_timeline : [];
     const highlights = Array.isArray(state.highlights) ? state.highlights : [];
     const danmaku = Array.isArray(state.danmaku) ? state.danmaku : [];
@@ -1517,7 +1521,19 @@
       el.hudVoteTimerFill.style.width = `${Math.round((remS / winS) * 100)}%`;
     }
 
-    // 2. Top-Center Win-Probability Tug-of-War & Scoreboard Bar
+    // 2. Top-Center 1v7 Gauntlet + Win-Probability Tug-of-War & Live Scoreboard Bar
+    const snapPlayers = Array.isArray(state.snapshot && state.snapshot.players) ? state.snapshot.players : [];
+    const snapEnemies = snapPlayers.filter((p) => !p.is_self);
+    const totalEn = snapEnemies.length || Number(analytics.total_enemies || 7);
+    const koNow = snapEnemies.filter((p) => p.alive === false).length;
+    const bestKo = Math.max(koNow, Number(analytics.best_ko || 0));
+    const attempts = Number(analytics.attempts || 1);
+    if (el.gauntletModeBadge) {
+      const gMode = totalEn >= 2 ? `1v${totalEn}` : String(analytics.gauntlet_mode || "1v7");
+      el.gauntletModeBadge.textContent =
+        currentLang === "en" ? `${gMode} GAUNTLET` : `${gMode} 极限挑战`;
+    }
+
     const latestProb =
       timeline.length > 0
         ? Number(timeline[timeline.length - 1].win_prob ?? dec.win_prob ?? 50)
@@ -1526,11 +1542,11 @@
     const enemyPct = 100 - ownPct;
     if (el.winprobOwnLabel) {
       el.winprobOwnLabel.textContent =
-        currentLang === "en" ? `Soviet Red ${ownPct}%` : `我方苏俄 ${ownPct}%`;
+        currentLang === "en" ? `DeepSeek ${ownPct}%` : `我方苏俄 ${ownPct}%`;
     }
     if (el.winprobEnemyLabel) {
       el.winprobEnemyLabel.textContent =
-        currentLang === "en" ? `Hostiles ${enemyPct}%` : `敌军 ${enemyPct}%`;
+        currentLang === "en" ? `${totalEn} Bots ${enemyPct}%` : `${totalEn}家敌军 ${enemyPct}%`;
     }
     if (el.winprobOwnFill) {
       el.winprobOwnFill.style.width = `${ownPct}%`;
@@ -1543,15 +1559,24 @@
       el.winprobThreatPill.textContent = (t.threatLabels && t.threatLabels[threat]) || threat.toUpperCase();
     }
     if (el.sessionRecordText) {
-      const wins = Number(stats.wins || 0);
-      const losses = Number(stats.losses || 0);
-      const streak = Number(stats.win_streak || 0);
-      if (currentLang === "en") {
+      const viewers = Number(analytics.current_viewers || 0);
+      const vTag = analytics.live && viewers > 0 ? ` · 👁 ${viewers}` : "";
+      if (totalEn >= 4) {
         el.sessionRecordText.textContent =
-          streak >= 2 ? `${wins}W-${losses}L · ${streak} Streak` : `Record ${wins}W-${losses}L`;
+          currentLang === "en"
+            ? `${koNow}/${totalEn} KO · Best ${bestKo}/${totalEn} · #${attempts}${vTag}`
+            : `击溃 ${koNow}/${totalEn} · 纪录 ${bestKo}/${totalEn} · 第${attempts}轮${vTag}`;
       } else {
-        el.sessionRecordText.textContent =
-          streak >= 2 ? `战绩 ${wins}胜${losses}负 · ${streak}连胜` : `战绩 ${wins}胜 ${losses}负`;
+        const wins = Number(stats.wins || 0);
+        const losses = Number(stats.losses || 0);
+        const streak = Number(stats.win_streak || 0);
+        if (currentLang === "en") {
+          el.sessionRecordText.textContent =
+            streak >= 2 ? `${wins}W-${losses}L · ${streak} Streak${vTag}` : `${wins}W-${losses}L${vTag}`;
+        } else {
+          el.sessionRecordText.textContent =
+            streak >= 2 ? `${wins}胜${losses}负 · ${streak}连胜${vTag}` : `战绩 ${wins}胜 ${losses}负${vTag}`;
+        }
       }
     }
 
@@ -1712,11 +1737,33 @@
 
   function renderDanmakuList(items) {
     if (!el.danmakuList) return;
-    const recent = items.slice(-7);
+    const recent = items.slice(-6);
     const last = recent.length ? recent[recent.length - 1] : null;
     const sig = `${currentLang}|${recent.length}|${last ? last.id : 0}`;
     if (sig === lastDanmakuSignature) return;
     lastDanmakuSignature = sig;
+
+    const frag = document.createDocumentFragment();
+    // Always show crisp interactive viewer CTA when chat has <= 2 messages so new viewers immediately know how to play!
+    if (recent.length <= 2) {
+      const cta = document.createElement("div");
+      cta.className = "dm-cta-hint";
+      const title = document.createElement("div");
+      title.className = "dm-cta-title";
+      title.textContent =
+        currentLang === "en" ? "🎮 YOU COMMAND DEEPSEEK LIVE!" : "🎮 弹幕直接指挥 DeepSeek 作战！";
+      const l1 = document.createElement("div");
+      l1.className = "dm-cta-cmd";
+      l1.textContent = currentLang === "en" ? "Type 1: Snipe Turrets  |  2: Raid Eco" : "扣 1: 优先拆塔  |  扣 2: 断敌经济";
+      const l2 = document.createElement("div");
+      l2.className = "dm-cta-cmd";
+      l2.textContent = currentLang === "en" ? "Type 3: All-Out Push  |  4: Focus Fire" : "扣 3: 全军总攻  |  扣 4: 前线集火";
+      const l3 = document.createElement("div");
+      l3.className = "dm-cta-cmd";
+      l3.textContent = currentLang === "en" ? "Type !ai rush / defend -> Instant Pivot" : "发 !ai 总攻 / 防守 -> 立即变阵";
+      cta.append(title, l1, l2, l3);
+      frag.appendChild(cta);
+    }
 
     const platNames = {
       bilibili: "B站",
@@ -1727,7 +1774,6 @@
       local: "弹幕",
     };
 
-    const frag = document.createDocumentFragment();
     recent.forEach((m) => {
       const row = document.createElement("div");
       const act = String(m.action || "");

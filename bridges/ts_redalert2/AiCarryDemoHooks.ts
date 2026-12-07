@@ -38,16 +38,26 @@ const ALLOWED_WARROOM_ORIGINS = new Set<string>([
     'http://localhost:4000',
 ]);
 
+const PREFERRED_GAUNTLET_8P_LAND_MAPS = [
+    'heck',    // Heck Freezes Over (2-8) — legendary RA2 1v7 flat land arena!
+    'mp25s8',  // Official 8p snow land meatgrinder
+    'mp16u8',  // Official 8p urban land brawl
+    'mp19t8',  // Official 8p temperate land brawl
+    'mp15s8',  // Official 8p snow land arena
+    'mp07t8',  // Official 8p temperate land arena
+    'mp13t8',  // Official 8p temperate land arena
+    'mp20t8',  // Official 8p temperate land arena
+    'mp24t8',  // Official 8p land arena
+    'mp32t8',  // Official 8p land arena
+];
+
 const PREFERRED_SMALL_LAND_MAPS = [
     'mp09t3', // Montana DMZ (compact 3p land meatgrinder)
-    'mp06t2', // Country Swing / compact 2p land brawl
-    'mp02t2', // Compact 2p land brawl
-    'mp08t2', // Compact 2p land brawl
-    'mp11t2', // Compact 2p land brawl
-    'mp29u2', // Compact 2p urban land brawl
-    'mp18s3', // Compact 3p snow land brawl
     'mp03t4', // Country Swing 4p land
     'mp05t4', // Compact 4p land
+    'mp18s3', // Compact 3p snow land brawl
+    'mp06t2', // Compact 2p land brawl
+    'mp02t2', // Compact 2p land brawl
     'littlbig',
     'country',
     'heck',
@@ -200,7 +210,7 @@ export async function selectSmallDemoLandMap(
 
     const isNavalOrIsland = (m: any): boolean => {
         const name = String(m?.fileName || '').toLowerCase();
-        if (/island|isle|bay|sea|ocean|canal|atoll|archipelago|mp01|mp10|mp21|mp23|mp31/i.test(name)) {
+        if (/island|isle|bay|sea|ocean|canal|atoll|archipelago|pacific|caribbean|bermuda|mp01|mp10|mp21|mp23|mp31/i.test(name)) {
             return true;
         }
         const modes: any[] = Array.isArray(m?.gameModes) ? m.gameModes : [];
@@ -217,16 +227,30 @@ export async function selectSmallDemoLandMap(
         return modes.some((gm) => String(gm?.mapFilter || '').toLowerCase() === preferredModeFilter.toLowerCase());
     };
 
-    const landCandidates = allMaps.filter(
-        (m) => m && m.maxSlots >= 2 && m.maxSlots <= 4 && !isNavalOrIsland(m) && supportsMode(m),
+    // Prioritize 8-player (1v7 Gauntlet!) and 6-player non-island land maps FIRST for viral multi-faction spectacles!
+    const gauntlet8p = allMaps.filter(
+        (m) => m && m.maxSlots >= 8 && !isNavalOrIsland(m) && supportsMode(m),
     );
-    const pool = landCandidates.length > 0 ? landCandidates : allMaps.filter((m) => m && m.maxSlots >= 2 && m.maxSlots <= 4);
+    const gauntlet6p = allMaps.filter(
+        (m) => m && m.maxSlots >= 6 && !isNavalOrIsland(m) && supportsMode(m),
+    );
+    const landCandidates = allMaps.filter(
+        (m) => m && m.maxSlots >= 3 && m.maxSlots <= 8 && !isNavalOrIsland(m) && supportsMode(m),
+    );
+    const pool =
+        gauntlet8p.length > 0
+            ? gauntlet8p
+            : gauntlet6p.length > 0
+              ? gauntlet6p
+              : landCandidates.length > 0
+                ? landCandidates
+                : allMaps.filter((m) => m && m.maxSlots >= 2 && m.maxSlots <= 8);
     if (pool.length === 0) return undefined;
 
-    // Prioritize curated compact land meatgrinder maps first, then other 2–4p candidates
+    const preferredPrefixes = gauntlet8p.length > 0 ? PREFERRED_GAUNTLET_8P_LAND_MAPS : PREFERRED_SMALL_LAND_MAPS;
     const ranked: any[] = [];
     const seen = new Set<string>();
-    for (const prefix of PREFERRED_SMALL_LAND_MAPS) {
+    for (const prefix of preferredPrefixes) {
         const hit = pool.find((m) => String(m.fileName || '').toLowerCase().includes(prefix));
         if (hit && !seen.has(hit.fileName)) {
             seen.add(hit.fileName);
@@ -247,8 +271,8 @@ export async function selectSmallDemoLandMap(
             const loaded = await mapFileLoader.load(candidate.fileName);
             const rawText = typeof loaded?.readAsString === 'function' ? loaded.readAsString() : '';
             const area = estimateMapAreaFromRawText(rawText);
-            // Strongly prefer 3-4 player compact land arenas (1v2 / 1v3 multi-faction brawls with Apocalypse Tanks!)
-            const slotFactor = candidate.maxSlots === 3 ? 0.55 : candidate.maxSlots === 4 ? 0.62 : 1.0;
+            // Strongly reward 8-player (1v7 Gauntlet!) maps while still preferring tighter arenas for constant action
+            const slotFactor = candidate.maxSlots >= 8 ? 0.35 : candidate.maxSlots >= 6 ? 0.45 : candidate.maxSlots === 4 ? 0.62 : 1.0;
             const score = (Number.isFinite(area) ? area : 999999) * slotFactor;
             evaluated.push({ entry: candidate, loaded, area, score });
         } catch {
