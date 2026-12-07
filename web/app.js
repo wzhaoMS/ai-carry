@@ -134,7 +134,11 @@
   }
 
   function loadRa2Prefs() {
-    const defaults = { speed: 5, noFog: true, cursor: true, autoCam: true };
+    const defaults = { speed: 3, noFog: true, cursor: true, autoCam: true };
+    const qSpeed = Number(urlParams.get("speed"));
+    if (VALID_RA2_SPEEDS.has(qSpeed)) {
+      defaults.speed = qSpeed;
+    }
     try {
       const raw = window.localStorage.getItem(RA2_PREFS_STORAGE_KEY);
       if (!raw) return defaults;
@@ -142,7 +146,11 @@
       if (!parsed || typeof parsed !== "object") return defaults;
       const spd = Number(parsed.speed);
       return {
-        speed: VALID_RA2_SPEEDS.has(spd) ? spd : defaults.speed,
+        speed: VALID_RA2_SPEEDS.has(qSpeed)
+          ? qSpeed
+          : VALID_RA2_SPEEDS.has(spd)
+            ? spd
+            : defaults.speed,
         noFog: typeof parsed.noFog === "boolean" ? parsed.noFog : defaults.noFog,
         cursor: typeof parsed.cursor === "boolean" ? parsed.cursor : defaults.cursor,
         autoCam: typeof parsed.autoCam === "boolean" ? parsed.autoCam : defaults.autoCam,

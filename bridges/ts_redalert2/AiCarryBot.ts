@@ -345,14 +345,22 @@ export class AiCarryBot extends Bot {
     private tanksQueuedTotal = 0;
     private infantryQueuedTotal = 0;
     private activeTactic = 'frontline_focus';
+    private readonly standaloneRival: boolean;
 
-    constructor(name: string, country: string, wsUrl: string = resolveAiCarryWsUrl()) {
+    constructor(
+        name: string,
+        country: string,
+        wsUrl: string = resolveAiCarryWsUrl(),
+        standaloneRival: boolean = false,
+    ) {
         super(name, country);
         this.wsUrl = wsUrl;
+        this.standaloneRival = standaloneRival;
         this.matchNumber = getAiCarryRound();
     }
 
     private emitIntent(intent: AiCarryIntent): void {
+        if (this.standaloneRival) return;
         try {
             if (typeof window !== 'undefined' && typeof (window as any).__aiCarryEmitIntent === 'function') {
                 (window as any).__aiCarryEmitIntent(intent);
@@ -423,12 +431,14 @@ export class AiCarryBot extends Bot {
         this.placementFailures.clear();
         this.kiteCooldownByUnit.clear();
         this.clearedSpawns.clear();
-        if (typeof window !== 'undefined') {
+        if (!this.standaloneRival && typeof window !== 'undefined') {
             (window as any).__aiCarryActiveBot = this;
         }
         this.syncOwnedIdCache(gameApi);
-        this.connectBridge();
-        this.pushSnapshot(gameApi);
+        if (!this.standaloneRival) {
+            this.connectBridge();
+            this.pushSnapshot(gameApi);
+        }
     }
 
     override onGameEvent(event: BridgeEvent, gameApi?: GameApi): void {
@@ -520,6 +530,7 @@ export class AiCarryBot extends Bot {
         // 4. Pro combat micro: always run <30% HP tank kiting; drive full focus-fire & strike waves when offline or between WS frames
         if (actions && tick > 0 && tick % COMBAT_MICRO_INTERVAL_TICKS === 0) {
             const backendActive =
+                !this.standaloneRival &&
                 Boolean(this.ws && this.ws.readyState === WebSocket.OPEN) &&
                 tick - this.lastBackendCombatOrderTick < 30;
             this.runProCombatMicro(gameApi, actions, tick, backendActive);
@@ -531,12 +542,14 @@ export class AiCarryBot extends Bot {
         }
 
         // 6. Push fog-safe state snapshot to War Room (scale interval cleanly at 5x-10x speed)
-        const speedVal = Number((gameApi as any)?.game?.speed?.value ?? 1);
-        const pushEvery = speedVal >= 7 ? 24 : speedVal >= 4 ? 15 : STATE_PUSH_INTERVAL_TICKS;
-        if (tick % pushEvery === 0) {
-            this.connectBridge();
-            if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-                this.pushSnapshot(gameApi);
+        if (!this.standaloneRival) {
+            const speedVal = Number((gameApi as any)?.game?.speed?.value ?? 1);
+            const pushEvery = speedVal >= 7 ? 24 : speedVal >= 4 ? 15 : STATE_PUSH_INTERVAL_TICKS;
+            if (tick % pushEvery === 0) {
+                this.connectBridge();
+                if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+                    this.pushSnapshot(gameApi);
+                }
             }
         }
     }
@@ -565,6 +578,7 @@ export class AiCarryBot extends Bot {
     }
 
     private connectBridge(): void {
+        if (this.standaloneRival) return;
         if (typeof WebSocket === 'undefined') return;
         if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
             return;
@@ -1178,14 +1192,43 @@ export class AiCarryBot extends Bot {
                 return;
             }
 
+            // Optional Repair Depot (so wounded retreating heavy armor heals back to 100%)
+            const repairCode = this.isAllied() ? 'GADEPT' : 'NADEPT';
+            if (
+                hasRadar &&
+                (ownedCounts.get(repairCode) ?? 0) === 0 &&
+                availableByName.has(repairCode) &&
+                playerData.credits >= 1400
+            ) {
+                queueStructure(availableByName.get(repairCode), '维修厂 · 残血天启自动回血', 'Repair Depot · Auto-Heal Armor');
+                return;
+            }
+
             // Optional 3rd Refinery if cash is overflowing on long games
             if (
                 (ownedCounts.get(refCode) ?? 0) < 3 &&
                 (ownedCounts.get(barCode) ?? 0) >= 1 &&
                 availableByName.has(refCode) &&
-                playerData.credits >= 5000
+                playerData.credits >= 4200
             ) {
                 queueStructure(availableByName.get(refCode), '三矿暴经济', '3rd Refinery Boom');
+                return;
+            }
+
+            // Late-game superweapon spectacle (Iron Curtain / Nuclear Silo / Weather Control) when rich & high power
+            const hasBattleLab = (ownedCounts.get('NATECH') ?? 0) > 0 || (ownedCounts.get('GATECH') ?? 0) > 0;
+            if (hasBattleLab && playerData.credits >= 5500 && playerData.power.total >= playerData.power.drain + 220) {
+                const superOrder = this.isAllied() ? ['GAWEAT', 'GACSPH'] : ['NAIRON', 'NAMISL'];
+                for (const swCode of superOrder) {
+                    if ((ownedCounts.get(swCode) ?? 0) === 0 && availableByName.has(swCode)) {
+                        queueStructure(
+                            availableByName.get(swCode),
+                            '终极超级武器 · 决战时刻！',
+                            'Superweapon Online · Endgame Spectacle!',
+                        );
+                        return;
+                    }
+                }
             }
         } catch {
             // Safe ignore
@@ -1265,6 +1308,12 @@ export class AiCarryBot extends Bot {
                                         hasRadar && this.tanksQueuedTotal % 3 === 2
                                             ? ['V3', 'HTNK']
                                             : ['HTNK', 'V3'];
+                                } else if (
+                                    this.tanksQueuedTotal % 5 === 4 &&
+                                    playerData.credits >= 2200
+                                ) {
+                                    // Iconic Kirov Airship reporting! Massive mid/late-game Twitch broadcast spectacle
+                                    desired = ['ZEP', 'APOC', 'HTNK'];
                                 } else if (
                                     this.tanksQueuedTotal % 4 === 3 ||
                                     ((this.activeTactic === 'focus_turrets' || enemyTurrets >= 2) &&

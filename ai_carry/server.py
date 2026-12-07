@@ -227,6 +227,7 @@ class BroadcastDemoRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool
+    lang: Optional[Literal["zh", "en"]] = None
 
 
 class CarryRuntime:
@@ -270,6 +271,9 @@ class CarryRuntime:
         self._last_timeline_elapsed: Dict[str, float] = {}
         self._alive_enemies_by_adapter: Dict[str, Set[str]] = {}
         self._armor_milestone_match: Dict[str, int] = {}
+        self._first_blood_match: Dict[str, int] = {}
+        self._rampage_tier_by_adapter: Dict[str, int] = {}
+        self._showdown_match: Dict[str, int] = {}
         self._last_base_alert_ts: Dict[str, float] = {}
 
         self.logs: Deque[LogEntry] = deque(maxlen=60)
@@ -655,6 +659,9 @@ class CarryRuntime:
             self._last_timeline_elapsed[adapter_key] = -999.0
             self._alive_enemies_by_adapter.pop(adapter_key, None)
             self._armor_milestone_match.pop(adapter_key, None)
+            self._first_blood_match.pop(adapter_key, None)
+            self._rampage_tier_by_adapter[adapter_key] = 0
+            self._showdown_match.pop(adapter_key, None)
             if adapter_key == self.adapter_mode:
                 if self.user_directive:
                     self.user_directive = ""
@@ -696,13 +703,60 @@ class CarryRuntime:
                     self._emit_highlight(
                         "ko",
                         f"🔥 淘汰 {v_zh}！",
-                        f"🔥 Eliminated {v_en}!",
+                        f"🔥 ELIMINATED {v_en}!",
                         detail_zh=f"剩余 {len(current_alive)} 家敌军 · 敌损 {snap.losses_enemy}",
-                        detail_en=f"{len(current_alive)} enemies remaining · {snap.losses_enemy} enemy losses",
+                        detail_en=f"{len(current_alive)} hostiles left · {snap.losses_enemy} enemy losses",
                         accent="#f97316",
                     )
                     self._wake_llm.set()
+                # Final 1v1 Showdown hype alert when down to the last standing opponent
+                if (
+                    len(prev_alive) >= 2
+                    and len(current_alive) == 1
+                    and self._showdown_match.get(adapter_key) != snap.match_number
+                ):
+                    self._showdown_match[adapter_key] = snap.match_number
+                    last_id = next(iter(current_alive))
+                    boss = next((p for p in snap.players if p.id == last_id), None)
+                    b_zh = boss.name_zh if boss else last_id
+                    b_en = boss.name_en if boss else last_id
+                    self._emit_highlight(
+                        "clash",
+                        f"⚡ 终局 1v1 决战：{b_zh}！",
+                        f"⚡ FINAL 1v1 SHOWDOWN vs {b_en}!",
+                        detail_zh="最后一家劲敌，胜者通吃全场！",
+                        detail_en="Last rival standing — winner takes the crown!",
+                        accent="#f43f5e",
+                    )
             self._alive_enemies_by_adapter[adapter_key] = current_alive
+
+            # First Blood dramatic highlight
+            if snap.losses_enemy >= 1 and self._first_blood_match.get(adapter_key) != snap.match_number:
+                self._first_blood_match[adapter_key] = snap.match_number
+                self._emit_highlight(
+                    "clash",
+                    "🩸 一血诞生！前线正式接火！",
+                    "🩸 FIRST BLOOD! Frontline Ignited!",
+                    detail_zh=f"苏俄先锋率先击毁敌军单位（耗时 {int(snap.elapsed_s)}s）",
+                    detail_en=f"Soviet vanguard scores first kill at {int(snap.elapsed_s)}s",
+                    accent="#ef4444",
+                )
+
+            # Kill-streak Rampage milestones (every 15 enemy units destroyed)
+            rampage_tier = snap.losses_enemy // 15
+            prev_tier = self._rampage_tier_by_adapter.get(adapter_key, 0)
+            if rampage_tier > prev_tier and rampage_tier >= 1:
+                self._rampage_tier_by_adapter[adapter_key] = rampage_tier
+                kills_mark = rampage_tier * 15
+                self._emit_highlight(
+                    "clash",
+                    f"💥 战神连斩！累计歼敌 {kills_mark}+ 单位！",
+                    f"💥 RAMPAGE! {kills_mark}+ Enemy Units Destroyed!",
+                    detail_zh=f"当前战损比 {round(snap.losses_enemy / max(1, snap.losses_own), 1)} K/D · 全线压制",
+                    detail_en=f"Live K/D {round(snap.losses_enemy / max(1, snap.losses_own), 1)} · Soviet dominance",
+                    accent="#f59e0b",
+                )
+                self._wake_llm.set()
 
             # Heavy armor surge milestone
             if snap.armor_count >= 10 and self._armor_milestone_match.get(adapter_key) != snap.match_number:
@@ -1149,7 +1203,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
     @app.post("/api/broadcast/demo-chat")
     async def api_broadcast_demo_chat(req: BroadcastDemoRequest) -> Dict[str, Any]:
-        enabled = rt.danmaku.set_demo_chat(req.enabled)
+        enabled = rt.danmaku.set_demo_chat(req.enabled, lang=req.lang)
         rt._add_log(
             "event",
             "已开启直播弹幕模拟预览" if enabled else "已关闭直播弹幕模拟预览",

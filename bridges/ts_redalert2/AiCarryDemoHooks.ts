@@ -89,7 +89,7 @@ export function getAiCarryDemoConfig(): AiCarryDemoConfig {
         const demo = parseBoolParam(params, ['aicarry_demo'], false);
         const pilot = demo || parseBoolParam(params, ['aicarry_pilot'], false);
         const rawSpeed = params.get('aicarry_speed') ?? params.get('speed');
-        const speed = rawSpeed !== null ? clampAiCarrySpeed(rawSpeed) : demo ? 5 : undefined;
+        const speed = rawSpeed !== null ? clampAiCarrySpeed(rawSpeed) : demo ? 3 : undefined;
         const noFog = parseBoolParam(params, ['aicarry_nofog', 'no_fog', 'nofog'], demo || pilot);
         const cursor = parseBoolParam(params, ['aicarry_cursor', 'cursor'], demo || pilot);
         const autoCam = parseBoolParam(params, ['aicarry_autocam', 'auto_cam', 'autocam'], demo || pilot);

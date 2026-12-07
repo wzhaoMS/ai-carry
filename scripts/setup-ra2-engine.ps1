@@ -149,6 +149,10 @@ if ($bfContent -notmatch 'AI_CARRY_BOT_ID') {
                 this.aiCarryAssigned = true;
                 return new AiCarryBot(player.name, player.country.name);
             }
+            if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('aicarry_demo') === '1') {
+                console.info(``[BotFactory] Upgrading enemy "`${player.name}" (`${player.country.name}) to Grandmaster AI Carry rival``);
+                return new AiCarryBot(player.name, player.country.name, '', true);
+            }
             return new BuiltInBotAdapter(player.name, player.country.name);
 "@.TrimEnd("`r", "`n")
     $bfContent = $bfContent.Replace($bfNormalAnchor, $bfNormalPatch).Replace("`r`n", "`n")
@@ -156,7 +160,17 @@ if ($bfContent -notmatch 'AI_CARRY_BOT_ID') {
     Write-Utf8NoBom $BotFactoryPath $bfContent
     Write-Step "BotFactory.ts patched."
 } else {
-    Write-Step "BotFactory.ts already wired for AI Carry."
+    $bfNorm = ([System.IO.File]::ReadAllText($BotFactoryPath)).Replace("`r`n", "`n")
+    if ($bfNorm -notmatch 'Grandmaster AI Carry rival') {
+        $bfNorm = $bfNorm.Replace(
+            "            return new BuiltInBotAdapter(player.name, player.country.name);",
+            "            if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('aicarry_demo') === '1') {`n                console.info(``[BotFactory] Upgrading enemy `"`${player.name}`" (`${player.country.name}) to Grandmaster AI Carry rival``);`n                return new AiCarryBot(player.name, player.country.name, '', true);`n            }`n            return new BuiltInBotAdapter(player.name, player.country.name);"
+        )
+        Write-Utf8NoBom $BotFactoryPath $bfNorm
+        Write-Step "BotFactory.ts upgraded with Grandmaster AI Carry rivals."
+    } else {
+        Write-Step "BotFactory.ts already wired for AI Carry."
+    }
 }
 
 # 4. Idempotently patch main.tsx to register AI Carry in Skirmish Lobby dropdown
@@ -344,7 +358,7 @@ if ($skNorm -notmatch 'selectSmallDemoLandMap') {
                 if (redColor) {
                     pColor.onColorSelect(redColor, 0);
                 }
-                // Populate up to 3 AI-Normal opponents on 4p land maps for massive 1v3 armored clashes!
+                // Populate up to 3 AI-Normal opponents on 4p land maps (upgraded to Grandmaster bots in BotFactory!)
                 const opponentCount = Math.min(3, Math.max(1, maxSlots - 1));
                 for (let slotIdx = 1; slotIdx <= opponentCount; slotIdx += 1) {
                     this.buildFormProps().onSlotChange(SlotOccupation.Occupied, slotIdx, AiDifficulty.Normal);
@@ -353,7 +367,7 @@ if ($skNorm -notmatch 'selectSmallDemoLandMap') {
                 const maxCred = Number(p2.mpDialogSettings?.maxMoney ?? 10000);
                 p2.onChangeCredits(Math.min(Math.max(10000, maxCred), 30000));
                 p2.onChangeUnitCount(Math.min(Number(p2.mpDialogSettings?.maxUnitCount ?? 10), 10));
-                p2.onChangeGameSpeed(5);
+                p2.onChangeGameSpeed(4);
                 this.updateMapPreview();
                 this.initView();
                 setTimeout(() => this.handleStartGame(), 350);
@@ -386,9 +400,17 @@ if ($skNorm -notmatch 'selectSmallDemoLandMap') {
     )
     $skChanged = $true
 }
+if ($skNorm -match 'AiDifficulty\.Brutal') {
+    $skNorm = $skNorm.Replace('AiDifficulty.Brutal', 'AiDifficulty.Normal')
+    $skChanged = $true
+}
+if ($skNorm -match 'p2\.onChangeGameSpeed\(5\);') {
+    $skNorm = $skNorm.Replace('p2.onChangeGameSpeed(5);', 'p2.onChangeGameSpeed(4);')
+    $skChanged = $true
+}
 if ($skChanged) {
     Write-Utf8NoBom $SkirmishScreenPath $skNorm
-    Write-Step "SkirmishScreen.ts patched (rotating compact land map + Soviet Red + 1-2 AI-Normal + 30k + 10 units)."
+    Write-Step "SkirmishScreen.ts patched (rotating compact land map + Soviet Red + 1-3 AI-Brutal + 30k + 10 units)."
 } else {
     Write-Step "SkirmishScreen.ts already patched."
 }
@@ -617,6 +639,35 @@ if ($gsChanged) {
 }
 
 # 5n. Fix Three.js r183 double-gamma overexposure on bright Urban/Snow maps (idempotent)
+$GameResPath = Join-Path $EngineDir 'src\engine\gameRes\GameRes.ts'
+if (Test-Path $GameResPath) {
+    $grNorm = ([System.IO.File]::ReadAllText($GameResPath)).Replace("`r`n", "`n")
+    if ($grNorm -notmatch 'autoLocalArchive') {
+        $grOld = "        let archiveUrlFallback = this.appConfig.gameResArchiveUrl;`n        while (!resourcesLoadedSuccessfully) {"
+        $grNew = "        let archiveUrlFallback = this.appConfig.gameResArchiveUrl;`n        let autoArchiveTried = false;`n        while (!resourcesLoadedSuccessfully) {"
+        $grPromptOld = "            const userSelection = await gameResBoxApi.promptForGameRes(archiveUrlFallback, !!this.appConfig.gameresBaseUrl && !this.modName);"
+        $grPromptNew = @"
+            const autoLocalArchive =
+                !autoArchiveTried &&
+                typeof window !== 'undefined' &&
+                new URLSearchParams(window.location.search).get('aicarry_demo') === '1' &&
+                typeof archiveUrlFallback === 'string' &&
+                /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(archiveUrlFallback);
+            if (autoLocalArchive) {
+                autoArchiveTried = true;
+            }
+            const userSelection = autoLocalArchive
+                ? new URL(archiveUrlFallback!)
+                : await gameResBoxApi.promptForGameRes(archiveUrlFallback, !!this.appConfig.gameresBaseUrl && !this.modName);
+"@.Replace("`r`n", "`n").TrimEnd("`n")
+        if ($grNorm.Contains($grOld) -and $grNorm.Contains($grPromptOld)) {
+            $grNorm = $grNorm.Replace($grOld, $grNew).Replace($grPromptOld, $grPromptNew)
+            Write-Utf8NoBom $GameResPath $grNorm
+            Write-Step "GameRes.ts patched (zero-click local loopback auto-import in demo/OBS mode)."
+        }
+    }
+}
+
 $RendererPath = Join-Path $EngineDir 'src\engine\gfx\Renderer.ts'
 $TextureUtilsPath = Join-Path $EngineDir 'src\engine\gfx\TextureUtils.ts'
 $LightingPath = Join-Path $EngineDir 'src\engine\Lighting.ts'

@@ -51,6 +51,17 @@ _VOTE_EXACT_MAP: Dict[str, str] = {
     "focus": "4",
 }
 
+_DEMO_VIEWERS_EN = [
+    ("twitch", "KirovCommander"),
+    ("twitch", "ApocTankEnjoyer"),
+    ("twitch", "RedAlertVeteran99"),
+    ("twitch", "DeepSeekWatcher"),
+    ("twitch", "SovietRushGG"),
+    ("youtube", "PrismTowerBait"),
+    ("twitch", "BotVsBotGod"),
+    ("twitch", "TeslaCoilFan"),
+]
+
 _DEMO_VIEWERS = [
     ("bilibili", "红警老兵9527"),
     ("bilibili", "苏俄铁幕控"),
@@ -167,6 +178,7 @@ class LiveDanmakuHub:
         self.room_id: str = ""
         self.connected: bool = False
         self.demo_chat_enabled: bool = False
+        self.demo_lang: str = "en"
         self.last_error: str = ""
 
         self._connector_task: Optional[asyncio.Task[Any]] = None
@@ -253,6 +265,9 @@ class LiveDanmakuHub:
 
         async with self._conn_lock:
             await self._disconnect_locked()
+            # Automatically turn off demo simulator once a real live-stream room connects
+            if self.demo_chat_enabled:
+                self.set_demo_chat(False)
             self.connected_platform = plat
             self.room_id = clean_room
             self.last_error = ""
@@ -284,7 +299,9 @@ class LiveDanmakuHub:
         async with self._conn_lock:
             await self._disconnect_locked()
 
-    def set_demo_chat(self, enabled: bool) -> bool:
+    def set_demo_chat(self, enabled: bool, lang: Optional[str] = None) -> bool:
+        if lang in {"zh", "en"}:
+            self.demo_lang = lang
         self.demo_chat_enabled = bool(enabled)
         if self.demo_chat_enabled:
             if self._demo_task is None or self._demo_task.done():
@@ -314,10 +331,11 @@ class LiveDanmakuHub:
                 if not self.demo_chat_enabled:
                     break
                 snap = self._get_snapshot()
-                viewer_pool = [v for v in _DEMO_VIEWERS if v[1] not in recent_users] or _DEMO_VIEWERS
+                base_viewers = _DEMO_VIEWERS_EN if self.demo_lang == "en" else _DEMO_VIEWERS
+                viewer_pool = [v for v in base_viewers if v[1] not in recent_users] or base_viewers
                 plat, user = rng.choice(viewer_pool)
                 recent_users.append(user)
-                text = self._pick_contextual_demo_line(snap, rng, recent_lines)
+                text = self._pick_contextual_demo_line(snap, rng, recent_lines, self.demo_lang)
                 recent_lines.append(text)
                 self.ingest(plat, user, text)
                 if self._on_state_changed is not None:
@@ -333,8 +351,37 @@ class LiveDanmakuHub:
         snap: GameSnapshot,
         rng: random.Random,
         recent_lines: Optional[Deque[str]] = None,
+        lang: str = "zh",
     ) -> str:
-        pool: List[str] = [
+        if lang == "en":
+            pool: List[str] = [
+                "3 ALL-OUT ATTACK! Crush their ConYard!",
+                "4 Focus frontline tanks first!",
+                "1 Snipe those Prism Towers!",
+                "2 Raid their miners, starve their eco!",
+                "Kirov Reporting! Watching local DeepSeek play RA2 is unreal",
+                "Red vs Cyan dashed intention lines look like an esports HUD!",
+                "We are literally playing God watching Bot vs Bot at 3x speed",
+                "Brutal AI actually fighting back hard this round!",
+                "Look at that virtual AI cursor microing tanks live",
+                "Type 1-4 in chat to steer the AI commander!",
+            ]
+            if snap.armor_count >= 10:
+                pool.extend([
+                    f"3 {snap.armor_count} heavy tanks rolling — send them in!",
+                    "Apocalypse + Rhino spearhead incoming, GG!",
+                ])
+            if snap.engagement.active:
+                pool.extend([
+                    "4 MASSIVE armor clash right now, focus fire!",
+                    "That <30% HP tank kite back to repair depot is clean!",
+                ])
+            if snap.losses_enemy >= 15:
+                pool.append(f"{snap.losses_enemy} hostile units wrecked already, insane K/D!")
+            fresh = [line for line in pool if not recent_lines or line not in recent_lines]
+            return rng.choice(fresh or pool)
+
+        pool = [
             "3 全军总攻！冲冲冲！",
             "4 前线集火先秒主力！",
             "1 优先拆光棱塔！",

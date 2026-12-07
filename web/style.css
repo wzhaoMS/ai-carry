@@ -2787,7 +2787,7 @@ html.broadcast-clean #ra2-toolbar {
   display: none !important;
 }
 html.broadcast-mode #warroom-hud {
-  width: 264px;
+  width: 306px;
 }
 
 /* Broadcast Config Modal */

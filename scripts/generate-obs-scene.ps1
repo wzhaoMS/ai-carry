@@ -26,7 +26,7 @@ if (-not $OutPath) {
 }
 
 $CleanHost = $HostUrl.TrimEnd("/")
-$BroadcastUrl = "${CleanHost}/?broadcast=1&lang=${Lang}"
+$BroadcastUrl = "${CleanHost}/?broadcast=1&lang=${Lang}&speed=3"
 $OverlayUrl = "${CleanHost}/?overlay=1&lang=${Lang}"
 
 $SceneCollection = [ordered]@{
