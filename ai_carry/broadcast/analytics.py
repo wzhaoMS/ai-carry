@@ -216,7 +216,8 @@ class StreamAnalyticsTracker:
             self.followers = followers
             self.uptime = "" if "offline" in up_txt.lower() else up_txt[:60]
             if ti_txt and "not found" not in ti_txt.lower():
-                if self.stream_title and ti_txt != self.stream_title:
+                active_title = self.experiments[-1].title if self.experiments else ""
+                if self.stream_title and ti_txt != self.stream_title and ti_txt != active_title:
                     self.register_experiment(ti_txt, variant=f"V{len(self.experiments) + 1}", note="Auto-detected title change")
                 elif not self.experiments:
                     self.register_experiment(ti_txt, variant="V1", note="Initial live title")
