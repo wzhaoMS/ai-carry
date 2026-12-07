@@ -119,3 +119,28 @@ def test_analytics_api_and_viewer_fame_highlight(tmp_path: Path) -> None:
 
         st = client.get("/api/state").json()
         assert any("CommanderJoe" in h["title_en"] for h in st["highlights"])
+
+
+def test_gauntlet_counts_preserved_when_engine_drops_defeated_players(tmp_path: Path) -> None:
+    snap_holder = [_snap_1v7(ko_count=0, elapsed_s=30.0)]
+    tracker = StreamAnalyticsTracker(
+        data_dir=tmp_path,
+        get_channel=lambda: ("twitch", "zwayhoho"),
+        get_snapshot=lambda: snap_holder[0],
+    )
+    tracker.update_gauntlet_from_snapshot(snap_holder[0])
+    assert tracker.export_state().gauntlet_mode == "1v7"
+    assert tracker.export_state().current_ko == 0
+
+    # Simulate an engine dropping 5 eliminated enemies from players[]
+    shrunk = _snap_1v7(ko_count=0, elapsed_s=300.0)
+    shrunk.players = [shrunk.players[0], shrunk.players[6], shrunk.players[7]]
+    snap_holder[0] = shrunk
+    tracker.update_gauntlet_from_snapshot(shrunk)
+
+    st = tracker.export_state()
+    assert st.gauntlet_mode == "1v7"
+    assert st.total_enemies == 7
+    assert st.current_ko == 5
+    assert st.best_ko == 5
+

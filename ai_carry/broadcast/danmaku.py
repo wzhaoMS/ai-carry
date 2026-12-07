@@ -20,6 +20,25 @@ logger = logging.getLogger(__name__)
 
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]+")
 _CMD_PREFIX_RE = re.compile(r"^(?:!ai|!cmd|@ai|/ai|指挥|指令)[:：\s]+(.+)$", re.IGNORECASE)
+_SPAM_PATTERNS = re.compile(
+    r"(?:"
+    r"(?:best|buy|cheap|free|real|get)\s+(?:twitch\s+)?(?:viewers?|followers?|primes?|subs?)"
+    r"|promote\s+your\s+(?:channel|stream)"
+    r"|twitchmax|streamboo|viewbot|nezhna|streambot|cheapviewers"
+    r"|https?://\S*(?:viewer|follow|boost|promo|bot)"
+    r"|\b[a-z0-9-]+\s*\.\s*(?:com|net|org|ru|xyz|gg|top|shop)\b.*(?:viewer|follow|boost|cheap|best)"
+    r"|(?:viewer|follow|boost|cheap|best).*\b[a-z0-9-]+\s*\.\s*(?:com|net|org|ru|xyz|gg|top|shop)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def is_spam_chat_message(text: str) -> bool:
+    """Detect common Twitch/Bilibili viewbot & promo link spam."""
+    cleaned = sanitize_chat_text(text, max_len=200)
+    if not cleaned:
+        return False
+    return bool(_SPAM_PATTERNS.search(cleaned))
 _VOTE_EXACT_MAP: Dict[str, str] = {
     "1": "1",
     "2": "2",
@@ -209,6 +228,8 @@ class LiveDanmakuHub:
         clean = sanitize_chat_text(text, max_len=120)
         if not clean:
             raise ValueError("Chat message text cannot be empty")
+        if is_spam_chat_message(clean):
+            raise ValueError("Blocked spam chat message")
 
         now = time.monotonic()
         user_key = f"{plat}:{uname.lower()}"

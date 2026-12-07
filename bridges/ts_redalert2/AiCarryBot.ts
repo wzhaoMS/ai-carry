@@ -320,6 +320,14 @@ export class AiCarryBot extends Bot {
     private ownObjectIds = new Set<number>();
     private knownObjectOwners = new Map<number, string>();
     private knownPlayerNames: string[] = [];
+    private knownCombatantMeta = new Map<
+        string,
+        {
+            countryName: string;
+            isAi: boolean;
+            color: { zh: string; en: string; hex: string };
+        }
+    >();
     private playerLosses = new Map<string, number>();
     private playerKills = new Map<string, number>();
     private harvesterTrackers = new Map<number, HarvesterTracker>();
@@ -402,6 +410,7 @@ export class AiCarryBot extends Bot {
         this.matchNumber = Math.max(this.matchNumber, getAiCarryRound());
         this.finalMatchOverPushed = false;
         this.knownPlayerNames = [];
+        this.knownCombatantMeta.clear();
         this.ownLosses = 0;
         this.enemyLosses = 0;
         this.deployAttempts = 0;
@@ -2581,17 +2590,33 @@ export class AiCarryBot extends Bot {
             try {
                 pData = gameApi.getPlayerData(pName);
             } catch {
-                continue;
+                pData = undefined;
             }
-            if (!pData || pData.isObserver || !pData.isCombatant) {
+            const isSelf = pName === this.name;
+            const cachedMeta = this.knownCombatantMeta.get(pName);
+            const isActiveCombatant = Boolean(pData && !pData.isObserver && pData.isCombatant);
+            if (!isActiveCombatant && !cachedMeta && !isSelf) {
                 continue;
             }
 
-            const isSelf = pName === this.name;
-            const resolvedColor = this.resolvePlayerColor(gameApi, pName, slot);
+            let resolvedColor = cachedMeta?.color ?? this.resolvePlayerColor(gameApi, pName, slot);
+            if (isActiveCombatant && !cachedMeta) {
+                resolvedColor = this.resolvePlayerColor(gameApi, pName, slot);
+            }
             colorMap.set(pName, resolvedColor.hex);
 
-            const countryName = String(pData.country?.name ?? (isSelf ? this.country : 'Unknown'));
+            const countryName = String(
+                pData?.country?.name ?? cachedMeta?.countryName ?? (isSelf ? this.country : 'Unknown'),
+            );
+            const isAi = Boolean(pData?.isAi ?? cachedMeta?.isAi ?? !isSelf);
+            if ((isActiveCombatant || isSelf) && !cachedMeta) {
+                this.knownCombatantMeta.set(pName, {
+                    countryName,
+                    isAi,
+                    color: resolvedColor,
+                });
+            }
+
             const countryZh = COUNTRY_ZH[countryName] ?? countryName;
             const countryEn = COUNTRY_EN[countryName] ?? countryName;
 
@@ -2603,9 +2628,16 @@ export class AiCarryBot extends Bot {
                 };
             } else {
                 enemyIdx += 1;
-                displayName = this.formatBroadcastEnemyName(pName, enemyIdx, countryName, Boolean(pData.isAi));
+                displayName = this.formatBroadcastEnemyName(pName, enemyIdx, countryName, isAi);
             }
             labelMap.set(pName, displayName);
+
+            let defeated = false;
+            try {
+                defeated = !isActiveCombatant || gameApi.isPlayerDefeated(pName);
+            } catch {
+                defeated = !isActiveCombatant;
+            }
 
             result.push({
                 slot,
@@ -2617,7 +2649,7 @@ export class AiCarryBot extends Bot {
                 color_name_zh: resolvedColor.zh,
                 color_name_en: resolvedColor.en,
                 color_hex: resolvedColor.hex,
-                alive: !gameApi.isPlayerDefeated(pName),
+                alive: !defeated,
                 is_self: isSelf,
                 losses: this.playerLosses.get(pName) ?? 0,
                 kills: this.playerKills.get(pName) ?? 0,

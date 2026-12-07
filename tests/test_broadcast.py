@@ -248,6 +248,14 @@ def test_danmaku_hub_rate_limiting_and_actions() -> None:
     assert m3.action == "cmd"
     assert cmds_seen == ["先保矿车"]
 
+    # Twitch viewbot spam is blocked before entering danmaku rail
+    import pytest
+    with pytest.raises(ValueError, match="spam"):
+        hub.ingest("twitch", "world_classinvestigatorg8", "Best viewers with twitchmax. com")
+    with pytest.raises(ValueError, match="spam"):
+        hub.ingest("twitch", "bot2", "Buy cheap followers at streamboo.xyz")
+    assert len(hub.recent_messages()) == 3
+
 
 def test_session_stats_and_highlights_lifecycle(tmp_path: Path) -> None:
     settings = Settings(llm_enabled=False, data_dir=tmp_path)

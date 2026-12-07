@@ -8,7 +8,7 @@ import os
 import time
 from collections import deque
 from pathlib import Path
-from typing import Any, Callable, Deque, Dict, List, Optional, Set
+from typing import Any, Callable, Deque, Dict, List, Optional, Set, Tuple
 
 import httpx
 
@@ -53,6 +53,7 @@ class StreamAnalyticsTracker:
         self.best_total_enemies: int = 7
         self.gauntlet_wins: int = 0
         self.longest_survival_s: float = 0.0
+        self._match_initial_enemies: Dict[int, int] = {}
 
         # Live chat / vote engagement tracking
         self._unique_chatters: Set[str] = set()
@@ -128,10 +129,27 @@ class StreamAnalyticsTracker:
         if self.experiments:
             self.experiments[-1].votes += 1
 
-    def update_gauntlet_from_snapshot(self, snap: GameSnapshot, match_ended: bool = False, won: bool = False) -> None:
+    def _gauntlet_counts(self, snap: GameSnapshot) -> Tuple[int, int]:
         enemies = [p for p in snap.players if not p.is_self]
-        total_enemies = len(enemies)
-        ko_count = sum(1 for p in enemies if not p.alive)
+        alive_now = sum(1 for p in enemies if p.alive)
+        explicit_ko = sum(1 for p in enemies if not p.alive)
+        seen_total = len(enemies)
+        mnum = max(0, int(getattr(snap, "match_number", 0) or 0))
+        if mnum > 0 and seen_total > 0:
+            prev_init = self._match_initial_enemies.get(mnum, 0)
+            if seen_total > prev_init:
+                self._match_initial_enemies[mnum] = seen_total
+            # Keep map bounded on long 24/7 runs
+            if len(self._match_initial_enemies) > 32:
+                for old_k in sorted(self._match_initial_enemies.keys())[:-16]:
+                    self._match_initial_enemies.pop(old_k, None)
+        initial_total = self._match_initial_enemies.get(mnum, seen_total)
+        total_enemies = max(seen_total, initial_total)
+        ko_count = max(explicit_ko, max(0, total_enemies - alive_now)) if total_enemies > 0 else 0
+        return total_enemies, ko_count
+
+    def update_gauntlet_from_snapshot(self, snap: GameSnapshot, match_ended: bool = False, won: bool = False) -> None:
+        total_enemies, ko_count = self._gauntlet_counts(snap)
         if total_enemies >= 5:
             self.gauntlet_mode = f"1v{total_enemies}"
             self.best_total_enemies = max(self.best_total_enemies, total_enemies)
@@ -239,6 +257,7 @@ class StreamAnalyticsTracker:
                 cur.follows_gained = max(0, followers - cur.start_followers)
 
             snap = self._get_snapshot()
+            sample_total, sample_ko = self._gauntlet_counts(snap)
             sample = {
                 "ts": round(self.last_poll_ts, 1),
                 "platform": plat,
@@ -248,8 +267,8 @@ class StreamAnalyticsTracker:
                 "followers": followers,
                 "title": self.stream_title,
                 "match": snap.match_number,
-                "enemies_total": sum(1 for p in snap.players if not p.is_self),
-                "enemies_ko": sum(1 for p in snap.players if not p.is_self and not p.alive),
+                "enemies_total": sample_total,
+                "enemies_ko": sample_ko,
                 "chat_per_min": self._recent_rate_per_min(self._chat_timestamps),
                 "votes_per_min": self._recent_rate_per_min(self._vote_timestamps),
             }
@@ -262,9 +281,8 @@ class StreamAnalyticsTracker:
 
     def export_state(self) -> StreamAnalyticsState:
         snap = self._get_snapshot()
-        enemies = [p for p in snap.players if not p.is_self]
-        ko_now = sum(1 for p in enemies if not p.alive)
-        total_now = len(enemies) or self.best_total_enemies
+        total_now, ko_now = self._gauntlet_counts(snap)
+        total_now = total_now or self.best_total_enemies
         engagement = round(
             (len(self._unique_chatters) / max(1, max(self.current_viewers, self.peak_viewers))) * 100.0,
             1,
