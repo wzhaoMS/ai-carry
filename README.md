@@ -22,9 +22,9 @@
 
 <br />
 
-<img src="docs/media/warroom-en.png" alt="AI Carry English War Room HUD — live 1v4 Red Alert 2 tactical sandbox with real-time DeepSeek strategic commentary, radar minimap, and 1–4 tactical votes" width="100%" />
+<img src="docs/media/ra2-live-demo-en.gif" alt="AI Carry live Red Alert 2 gameplay demo — real ts-redalert2 combat piloted by local DeepSeek with Virtual AI Cursor, Both-Sides Dashed Intention Arrows, Viewer No-Fog, 10× Speed, Auto-Director Cam, and War Room HUD" width="100%" />
 
-<sub><em>AI Carry War Room (<code>/?lang=en</code>): live 1v4 battlefield, auto-director camera, real-time DeepSeek strategic callout, fog-safe tactical HUD, live 1–4 audience votes, and broadcast telemetry ticker.</em></sub>
+<sub><em><strong>Live Red Alert 2 Gameplay (<code>/?lang=en</code>):</strong> Real Red Alert 2 piloted live by AI Carry + local <code>deepseek-v4.1-flash</code> — showcasing the <strong>Virtual AI Cursor</strong>, <strong>Both-Sides Dashed Intention Arrows</strong>, <strong>Viewer No-Fog</strong> (AI stays strictly fog-safe), <strong>10× Speed</strong>, esports <strong>Auto-Director Cam</strong>, live 1–4 audience votes, and automated cross-match victory lessons.</em></sub>
 
 </div>
 
@@ -104,6 +104,11 @@ Open the War Room in your browser:
 - **English War Room:** `http://127.0.0.1:8790/?lang=en`
 - **Chinese War Room:** `http://127.0.0.1:8790/?lang=zh`
 - **OBS Transparent Overlay:** `http://127.0.0.1:8790/?overlay=1&lang=en`
+
+<div align="center">
+  <img src="docs/media/warroom-en.png" alt="AI Carry English War Room HUD — built-in 1v4 Red Alert 2 tactical sandbox with real-time DeepSeek strategic commentary, radar minimap, and 1–4 tactical votes" width="100%" />
+  <sub><em>Built-in 1v4 Tactical Sandbox War Room (<code>/?lang=en</code>): zero game files required — live 1v4 battlefield, auto-director camera, real-time DeepSeek strategic callout, fog-safe tactical HUD, live 1–4 audience votes, and broadcast telemetry ticker.</em></sub>
+</div>
 
 ---
 

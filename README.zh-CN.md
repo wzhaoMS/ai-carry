@@ -22,9 +22,9 @@
 
 <br />
 
-<img src="docs/media/warroom-zh.png" alt="AI Carry 中文战情室 HUD — 1v4 红警 2 实时战术沙盘、DeepSeek 实时中文战略解说、战术雷达与 1–4 观众投票" width="100%" />
+<img src="docs/media/ra2-live-demo-zh.gif" alt="AI Carry 中文实战演示 — 本地 DeepSeek 实机代打真实红警 2 网页引擎，实时展示虚拟 AI 鼠标、双方虚线意图箭头、观众无迷雾、10 倍速、自动导播与双语战情室 HUD" width="100%" />
 
-<sub><em>AI 打红警 · 战情室（<code>/?lang=zh</code>）：1v4 实时混战、自动导播镜头、DeepSeek 实时中文战略指挥、严格战争迷雾 HUD、1–4 观众实时投票与底部直播数据条。</em></sub>
+<sub><em><strong>真实《红色警戒 2》实机代打演示（<code>/?lang=zh</code>）：</strong>AI Carry + 本地 <code>deepseek-v4.1-flash</code> 实时接管真实红警 2 战场——完整呈现<strong>虚拟 AI 鼠标</strong>、<strong>敌我双方虚线意图箭头</strong>、<strong>观众无迷雾</strong>（AI 决策严格遵守战争迷雾）、<strong>10× 极速对战</strong>、电竞<strong>自动导播镜头</strong>、1–4 观众实时投票与大模型战况解说。</em></sub>
 
 </div>
 
@@ -104,6 +104,11 @@ Windows PowerShell 也可直接运行一键启动脚本：
 - **中文战情室**：`http://127.0.0.1:8790/?lang=zh`
 - **英文战情室**：`http://127.0.0.1:8790/?lang=en`
 - **OBS 透明直播叠层**：`http://127.0.0.1:8790/?overlay=1&lang=zh`（或 `lang=en`）
+
+<div align="center">
+  <img src="docs/media/warroom-zh.png" alt="AI Carry 中文战情室 HUD — 内置 1v4 红警 2 实时战术沙盘、DeepSeek 实时中文战略解说、战术雷达与 1–4 观众投票" width="100%" />
+  <sub><em>内置 1v4 战术沙盘战情室（<code>/?lang=zh</code>）：零游戏文件开箱即玩——实时 1v4 混战、自动导播镜头、DeepSeek 实时中文战略指挥、严格战争迷雾 HUD、1–4 观众实时投票与底部直播数据条。</em></sub>
+</div>
 
 ---
 

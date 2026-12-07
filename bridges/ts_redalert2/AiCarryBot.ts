@@ -332,6 +332,8 @@ export class AiCarryBot extends Bot {
     private lastSquadScoutTileKey = '';
     private lastSquadScoutOrderTick = -9999;
     private lastSquadScoutCount = 0;
+    private currentSweepTileKey = '';
+    private currentSweepTileSinceTick = 0;
     private lastGameApi?: GameApi;
     private finalMatchOverPushed = false;
     private lastPlaceAttemptTick = -9999;
@@ -408,6 +410,8 @@ export class AiCarryBot extends Bot {
         this.lastSquadScoutTileKey = '';
         this.lastSquadScoutOrderTick = -9999;
         this.lastSquadScoutCount = 0;
+        this.currentSweepTileKey = '';
+        this.currentSweepTileSinceTick = 0;
         this.tanksQueuedTotal = 0;
         this.infantryQueuedTotal = 0;
         this.pendingCommands.length = 0;
@@ -1803,46 +1807,84 @@ export class AiCarryBot extends Bot {
     }
 
     /**
-     * Persistent Spawn-Clearing Queue:
-     * Keeps our strike wave & scout locked on the first unvisited spawn (sorted by distance from base)
-     * until ANY own combat unit gets within 14 tiles AND 0 visible enemies/buildings are within 18 tiles.
-     * Resets clearedSpawns ONLY once ALL enemy spawns have been swept!
+     * Persistent Spawn + Map-Grid Clearing Queue:
+     * Sweeps public map starting locations first, then 3x3 playable map sectors so no hidden
+     * enemy harvester or corner building ever stalls a match. Also advances after 360 ticks
+     * without contact so a narrow road or blocked cliff tile NEVER traps units circling in place.
      */
+    private getFullSweepWaypoints(gameApi: GameApi, baseAnchor: NormalizedTile | undefined): NormalizedTile[] {
+        const list: NormalizedTile[] = [...this.getOrderedEnemySpawnTiles(gameApi, baseAnchor)];
+        try {
+            const mapSize = gameApi.mapApi.getRealMapSize();
+            const mapW = Math.max(20, Number(mapSize?.width || 100));
+            const mapH = Math.max(20, Number(mapSize?.height || 100));
+            const gridFracs: Array<[number, number]> = [
+                [0.50, 0.50],
+                [0.24, 0.24],
+                [0.76, 0.24],
+                [0.76, 0.76],
+                [0.24, 0.76],
+                [0.50, 0.22],
+                [0.78, 0.50],
+                [0.50, 0.78],
+                [0.22, 0.50],
+            ];
+            for (const [fx, fy] of gridFracs) {
+                const rx = Math.round(mapW * fx);
+                const ry = Math.round(mapH * fy);
+                if (!gameApi.mapApi.getTile(rx, ry)) continue;
+                if (baseAnchor && Math.hypot(rx - baseAnchor.rx, ry - baseAnchor.ry) < 18) continue;
+                if (list.some((p) => Math.hypot(p.rx - rx, p.ry - ry) < 16)) continue;
+                list.push({ rx, ry });
+            }
+        } catch {
+            // Safe ignore
+        }
+        return list;
+    }
+
     private pickNextUnvisitedSpawnTile(
         gameApi: GameApi,
         baseAnchor: NormalizedTile | undefined,
         combatUnits?: Array<{ rx: number; ry: number }>,
         enemyPositions?: Array<{ rx: number; ry: number }>,
+        tick: number = gameApi.getCurrentTick(),
     ): NormalizedTile | undefined {
-        const spawns = this.getOrderedEnemySpawnTiles(gameApi, baseAnchor);
-        if (spawns.length === 0) return undefined;
+        const waypoints = this.getFullSweepWaypoints(gameApi, baseAnchor);
+        if (waypoints.length === 0) return undefined;
 
         const ownPts = combatUnits ?? this.collectOwnCombatPositions(gameApi);
         const enemyPts = enemyPositions ?? this.collectVisibleEnemyPositions(gameApi);
 
-        for (const sp of spawns) {
+        for (const sp of waypoints) {
             const key = `${sp.rx},${sp.ry}`;
             if (this.clearedSpawns.has(key)) continue;
             const visitedByOwn = ownPts.some(
-                (u) => Math.hypot(u.rx - sp.rx, u.ry - sp.ry) <= SPAWN_CLEAR_VISIT_RADIUS,
+                (u) => Math.hypot(u.rx - sp.rx, u.ry - sp.ry) <= 18,
             );
-            if (!visitedByOwn) continue;
             const enemyNearSpawn = enemyPts.some(
                 (ep) => Math.hypot(ep.rx - sp.rx, ep.ry - sp.ry) <= SPAWN_CLEAR_ENEMY_RADIUS,
             );
-            if (!enemyNearSpawn) {
+            const timedOut =
+                key === this.currentSweepTileKey &&
+                enemyPts.length === 0 &&
+                tick >= this.currentSweepTileSinceTick + 360;
+            if ((visitedByOwn && !enemyNearSpawn) || timedOut) {
                 this.clearedSpawns.add(key);
             }
         }
 
-        const nextUnvisited = spawns.find((sp) => !this.clearedSpawns.has(`${sp.rx},${sp.ry}`));
-        if (nextUnvisited) {
-            return nextUnvisited;
+        let nextUnvisited = waypoints.find((sp) => !this.clearedSpawns.has(`${sp.rx},${sp.ry}`));
+        if (!nextUnvisited) {
+            this.clearedSpawns.clear();
+            nextUnvisited = waypoints[0];
         }
-
-        // All spawns have been swept once — reset queue and begin a fresh sweep from closest spawn
-        this.clearedSpawns.clear();
-        return spawns[0];
+        const nextKey = `${nextUnvisited.rx},${nextUnvisited.ry}`;
+        if (nextKey !== this.currentSweepTileKey) {
+            this.currentSweepTileKey = nextKey;
+            this.currentSweepTileSinceTick = tick;
+        }
+        return nextUnvisited;
     }
 
     private runFastScout(
@@ -2774,33 +2816,70 @@ export class AiCarryBot extends Bot {
                 if (cmd.target_x !== undefined && cmd.target_y !== undefined) {
                     const coordOrder = orderType === OrderType.Attack ? OrderType.AttackMove : orderType;
                     const isScout = !isDirect && coordOrder === OrderType.AttackMove && !cmd.target_id && cmd.payload?.scout === true;
-                    let tile = isScout ? this.pickNextUnvisitedSpawnTile(gameApi, baseAnchor) : undefined;
+                    let tile = isScout ? this.pickNextUnvisitedSpawnTile(gameApi, baseAnchor, undefined, undefined, tick) : undefined;
                     if (!tile) {
                         tile = this.resolveValidTile(gameApi, cmd.target_x, cmd.target_y);
                     }
                     if (tile) {
-                        if (isScout) {
-                            const tileKey = `${tile.rx},${tile.ry}`;
-                            if (
-                                tileKey === this.lastSquadScoutTileKey &&
-                                validIds.length <= this.lastSquadScoutCount &&
-                                tick < this.lastSquadScoutOrderTick + 36
-                            ) {
-                                return;
+                        const tileKey = `${tile.rx},${tile.ry}`;
+                        let idsToOrder = validIds;
+                        if (!isDirect) {
+                            // Anti-circling guard: never cancel pathfinding on units ALREADY moving toward the same target!
+                            if (tileKey === this.lastSquadScoutTileKey && tick < this.lastSquadScoutOrderTick + 240) {
+                                idsToOrder = validIds.filter((id) => Boolean(gameApi.getUnitData(id)?.isIdle));
+                                if (idsToOrder.length === 0) {
+                                    return;
+                                }
+                            } else {
+                                this.lastSquadScoutTileKey = tileKey;
+                                this.lastSquadScoutOrderTick = tick;
+                                this.lastSquadScoutCount = validIds.length;
                             }
-                            this.lastSquadScoutTileKey = tileKey;
-                            this.lastSquadScoutOrderTick = tick;
-                            this.lastSquadScoutCount = validIds.length;
                         }
-                        actions.orderUnits(validIds, coordOrder, tile.rx, tile.ry);
+
+                        // Multi-squad fan-out: split armies > 10 units across flanking sectors to eliminate 1-tile road jams!
+                        if (!isDirect && idsToOrder.length > 10) {
+                            const mapSize = gameApi.mapApi.getRealMapSize();
+                            const mapW = Math.max(20, Number(mapSize?.width || 100));
+                            const mapH = Math.max(20, Number(mapSize?.height || 100));
+                            const sweep = isScout
+                                ? this.getFullSweepWaypoints(gameApi, baseAnchor).filter(
+                                      (p) => !this.clearedSpawns.has(`${p.rx},${p.ry}`),
+                                  )
+                                : [];
+                            const targets: NormalizedTile[] = [tile];
+                            if (sweep.length >= 2) {
+                                targets.push(sweep[1]);
+                                if (sweep.length >= 3) targets.push(sweep[2]);
+                            } else {
+                                const offsets: Array<[number, number]> = [
+                                    [8, -6],
+                                    [-8, 6],
+                                ];
+                                for (const [ox, oy] of offsets) {
+                                    const fx = Math.max(2, Math.min(mapW - 2, tile.rx + ox));
+                                    const fy = Math.max(2, Math.min(mapH - 2, tile.ry + oy));
+                                    if (gameApi.mapApi.getTile(fx, fy)) targets.push({ rx: fx, ry: fy });
+                                }
+                            }
+                            const chunkSize = Math.ceil(idsToOrder.length / targets.length);
+                            for (let s = 0; s < targets.length; s++) {
+                                const subIds = idsToOrder.slice(s * chunkSize, (s + 1) * chunkSize);
+                                if (subIds.length > 0) {
+                                    actions.orderUnits(subIds, coordOrder, targets[s].rx, targets[s].ry);
+                                }
+                            }
+                        } else {
+                            actions.orderUnits(idsToOrder, coordOrder, tile.rx, tile.ry);
+                        }
                         this.emitIntent({
                             kind: isScout ? 'attack_move' : 'move',
                             labelZh: isScout
-                                ? `装甲锁点推进：${validIds.length} 单位 → (${tile.rx}, ${tile.ry})`
-                                : `部队机动：${validIds.length} 单位 → (${tile.rx}, ${tile.ry})`,
+                                ? `多路装甲推进：${idsToOrder.length} 单位 → (${tile.rx}, ${tile.ry})`
+                                : `部队机动：${idsToOrder.length} 单位 → (${tile.rx}, ${tile.ry})`,
                             labelEn: isScout
-                                ? `Strike Wave (${validIds.length}) → (${tile.rx}, ${tile.ry})`
-                                : `Move (${validIds.length}) → (${tile.rx}, ${tile.ry})`,
+                                ? `Multi-Prong Push (${idsToOrder.length}) → (${tile.rx}, ${tile.ry})`
+                                : `Move (${idsToOrder.length}) → (${tile.rx}, ${tile.ry})`,
                             fromTile: squadCenter,
                             targetTile: tile,
                             unitCount: validIds.length,
