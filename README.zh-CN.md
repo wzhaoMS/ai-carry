@@ -106,8 +106,8 @@ Windows PowerShell 也可直接运行一键启动脚本：
 - **OBS 透明直播叠层**：`http://127.0.0.1:8790/?overlay=1&lang=zh`（或 `lang=en`）
 
 <div align="center">
-  <img src="docs/media/warroom-zh.png" alt="AI Carry 中文战情室 HUD — 内置 1v4 红警 2 实时战术沙盘、DeepSeek 实时中文战略解说、战术雷达与 1–4 观众投票" width="100%" />
-  <sub><em>内置 1v4 战术沙盘战情室（<code>/?lang=zh</code>）：零游戏文件开箱即玩——实时 1v4 混战、自动导播镜头、DeepSeek 实时中文战略指挥、严格战争迷雾 HUD、1–4 观众实时投票与底部直播数据条。</em></sub>
+  <img src="docs/media/sandbox-1v4-zh.gif" alt="AI Carry 中文战情室 HUD 实时动图 — 内置 1v4 红警 2 实时战术沙盘、激光/导弹/磁暴交火、DeepSeek 实时中文战略解说、战术雷达与 1–4 观众投票" width="100%" />
+  <sub><em>内置 1v4 战术沙盘战情室（<code>/?lang=zh</code>）：零游戏文件开箱即玩——实时 1v4 混战动图、自动导播镜头、DeepSeek 实时中文战略指挥、严格战争迷雾 HUD、1–4 观众实时投票与底部直播数据条。</em></sub>
 </div>
 
 ---
@@ -278,8 +278,8 @@ AI_CARRY_URL = "http://127.0.0.1:8790"
 ## OBS 透明直播叠层与远程遥控 API
 
 <div align="center">
-  <img src="docs/media/obs-overlay-en.png" alt="AI Carry OBS Studio 透明直播叠层（?overlay=1&lang=en）展示悬浮战情室 HUD 与底部战况数据条" width="100%" />
-  <sub><em>无边框 Alpha 透明背景 OBS 浏览器源（<code>http://127.0.0.1:8790/?overlay=1&amp;lang=en</code>，中文可用 <code>&amp;lang=zh</code>），直接叠加在红警 2 游戏画面之上。</em></sub>
+  <img src="docs/media/obs-overlay-demo.gif" alt="AI Carry OBS Studio 实时透明直播叠层动图（?overlay=1&lang=en）展示交火脉动、实时投票、计时与敌方淘汰徽章" width="100%" />
+  <sub><em>无边框 Alpha 透明背景 OBS 浏览器源（<code>http://127.0.0.1:8790/?overlay=1&amp;lang=en</code>，中文可用 <code>&amp;lang=zh</code>）——实时动态 HUD 与数据条，直接叠加在红警 2 游戏画面之上。</em></sub>
 </div>
 
 ### OBS Studio 配置步骤

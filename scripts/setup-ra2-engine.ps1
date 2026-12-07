@@ -344,8 +344,8 @@ if ($skNorm -notmatch 'selectSmallDemoLandMap') {
                 if (redColor) {
                     pColor.onColorSelect(redColor, 0);
                 }
-                // Populate 1-2 AI-Normal opponents for instant high-intensity action on compact land maps
-                const opponentCount = Math.min(2, Math.max(1, maxSlots - 1));
+                // Populate up to 3 AI-Normal opponents on 4p land maps for massive 1v3 armored clashes!
+                const opponentCount = Math.min(3, Math.max(1, maxSlots - 1));
                 for (let slotIdx = 1; slotIdx <= opponentCount; slotIdx += 1) {
                     this.buildFormProps().onSlotChange(SlotOccupation.Occupied, slotIdx, AiDifficulty.Normal);
                 }
@@ -614,6 +614,36 @@ if ($gsChanged) {
     Write-Step "GameScreen.ts patched."
 } else {
     Write-Step "GameScreen.ts already patched."
+}
+
+# 5n. Fix Three.js r183 double-gamma overexposure on bright Urban/Snow maps (idempotent)
+$RendererPath = Join-Path $EngineDir 'src\engine\gfx\Renderer.ts'
+$TextureUtilsPath = Join-Path $EngineDir 'src\engine\gfx\TextureUtils.ts'
+$LightingPath = Join-Path $EngineDir 'src\engine\Lighting.ts'
+if (Test-Path $RendererPath) {
+    $rn = ([System.IO.File]::ReadAllText($RendererPath)).Replace("`r`n", "`n")
+    $rnOld = "renderer.outputColorSpace = (THREE as any).SRGBColorSpace ?? THREE.LinearSRGBColorSpace;"
+    if ($rn.Contains($rnOld)) {
+        Write-Utf8NoBom $RendererPath ($rn.Replace($rnOld, "renderer.outputColorSpace = THREE.LinearSRGBColorSpace;"))
+        Write-Step "Renderer.ts patched (LinearSRGBColorSpace, fixes overexposure)."
+    }
+}
+if (Test-Path $TextureUtilsPath) {
+    $tu = ([System.IO.File]::ReadAllText($TextureUtilsPath)).Replace("`r`n", "`n")
+    $tuOld = "texture.colorSpace = (THREE as any).SRGBColorSpace ?? THREE.LinearSRGBColorSpace;"
+    if ($tu.Contains($tuOld)) {
+        Write-Utf8NoBom $TextureUtilsPath ($tu.Replace($tuOld, "texture.colorSpace = THREE.NoColorSpace;"))
+        Write-Step "TextureUtils.ts patched (NoColorSpace for 1:1 Westwood RA2 palettes)."
+    }
+}
+if (Test-Path $LightingPath) {
+    $lt = ([System.IO.File]::ReadAllText($LightingPath)).Replace("`r`n", "`n")
+    $ltOld = "            .multiplyScalar(this.mapLighting.ambient +`n            this.mapLighting.ground +`n            this.computeLevel(type, tile.z + height) +`n            this.computeTileLightIntensity(tile));"
+    $ltNew = "            .multiplyScalar(Math.min(1.15, this.mapLighting.ambient +`n            this.mapLighting.ground +`n            this.computeLevel(type, tile.z + height) +`n            this.computeTileLightIntensity(tile)));"
+    if ($lt.Contains($ltOld)) {
+        Write-Utf8NoBom $LightingPath ($lt.Replace($ltOld, $ltNew))
+        Write-Step "Lighting.ts patched (highlight clamp 1.15, prevents Urban/Snow blowout)."
+    }
 }
 
 # 6. Install dependencies

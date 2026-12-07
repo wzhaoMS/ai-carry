@@ -106,8 +106,8 @@ Open the War Room in your browser:
 - **OBS Transparent Overlay:** `http://127.0.0.1:8790/?overlay=1&lang=en`
 
 <div align="center">
-  <img src="docs/media/warroom-en.png" alt="AI Carry English War Room HUD — built-in 1v4 Red Alert 2 tactical sandbox with real-time DeepSeek strategic commentary, radar minimap, and 1–4 tactical votes" width="100%" />
-  <sub><em>Built-in 1v4 Tactical Sandbox War Room (<code>/?lang=en</code>): zero game files required — live 1v4 battlefield, auto-director camera, real-time DeepSeek strategic callout, fog-safe tactical HUD, live 1–4 audience votes, and broadcast telemetry ticker.</em></sub>
+  <img src="docs/media/sandbox-1v4-en.gif" alt="AI Carry English War Room HUD live demo — built-in 1v4 Red Alert 2 tactical sandbox with real-time DeepSeek strategic commentary, laser/missile/Tesla firefights, radar minimap, and 1–4 tactical votes" width="100%" />
+  <sub><em>Built-in 1v4 Tactical Sandbox War Room (<code>/?lang=en</code>): zero game files required — live animated 1v4 battlefield, auto-director camera, real-time DeepSeek strategic callout, fog-safe tactical HUD, live 1–4 audience votes, and broadcast telemetry ticker.</em></sub>
 </div>
 
 ---
@@ -278,8 +278,8 @@ Zero external engine or game files required. Launches immediately at `http://127
 ## OBS Studio Transparent Overlay & Remote Control API
 
 <div align="center">
-  <img src="docs/media/obs-overlay-en.png" alt="AI Carry OBS Studio transparent broadcast overlay (?overlay=1&lang=en) showing floating War Room HUD and bottom telemetry ticker over alpha transparency" width="100%" />
-  <sub><em>Frameless alpha-transparent OBS Browser Source (<code>http://127.0.0.1:8790/?overlay=1&amp;lang=en</code>) ready to layer directly over Red Alert 2 gameplay.</em></sub>
+  <img src="docs/media/obs-overlay-demo.gif" alt="AI Carry OBS Studio live broadcast overlay (?overlay=1&lang=en) showing pulsing active combat badge, live vote increments, ticking timer, and enemy KO elimination" width="100%" />
+  <sub><em>Frameless alpha-transparent OBS Browser Source (<code>http://127.0.0.1:8790/?overlay=1&amp;lang=en</code>) — live animated HUD &amp; telemetry ticker ready to layer directly over Red Alert 2 gameplay.</em></sub>
 </div>
 
 ### OBS Studio Setup
